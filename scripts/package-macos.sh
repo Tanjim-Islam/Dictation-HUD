@@ -14,7 +14,8 @@ bin=src-tauri/target/sparkle/bin
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 npx --no-install tauri build --target universal-apple-darwin --bundles app
 for binary in "$app/Contents/MacOS/dictation-hud" "$app/Contents/MacOS/dictation-asr" "$app/Contents/Frameworks/Sparkle.framework/Sparkle"; do
-  lipo "$binary" -verify_arch arm64 x86_64
+  lipo -verify_arch arm64 "$binary"
+  lipo -verify_arch x86_64 "$binary"
 done
 codesign --verify --deep --strict "$app"
 mkdir -p "$out"
