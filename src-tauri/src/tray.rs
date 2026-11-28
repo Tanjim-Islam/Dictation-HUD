@@ -88,6 +88,8 @@ fn apply_icons(app: &AppHandle) {
   };
   if let (Some(tray), Ok(img)) = (app.tray_by_id(TRAY_ID), Image::from_bytes(tray_png)) {
     let _ = tray.set_icon(Some(img));
+    #[cfg(target_os = "macos")]
+    let _ = tray.set_icon_as_template(true);
   }
   if let (Some(w), Ok(img)) = (app.get_webview_window("main"), Image::from_bytes(window_png)) {
     let _ = w.set_icon(img);

@@ -1,3 +1,4 @@
+import { credentialStore } from '@/lib/platform';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Check, ChevronsUpDown } from 'lucide-react';
@@ -264,7 +265,7 @@ export function SpeechSection() {
                 <ElevenLabsPool />
               </Row>
             ) : (
-              <Row title={<span className="flex items-center gap-2">{provider.name} <KeySourceBadge source={provider.key_source} /></span>} description="Stored in Windows Credential Manager. It never leaves the backend.">
+              <Row title={<span className="flex items-center gap-2">{provider.name} <KeySourceBadge source={provider.key_source} /></span>} description={`Stored in ${credentialStore}. It never leaves the backend.`}>
                 <SecretField provider={provider.id} name={provider.name} source={provider.key_source} onChanged={reload} />
               </Row>
             )}

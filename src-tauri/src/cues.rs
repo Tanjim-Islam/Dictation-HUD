@@ -99,7 +99,18 @@ pub fn play(cue: Cue) {
   }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn play(cue: Cue) {
+  extern "C" {
+    fn dh_sound(bytes: *const u8, length: usize);
+  }
+  let bytes = sound(cue);
+  unsafe {
+    dh_sound(bytes.as_ptr(), bytes.len());
+  }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn play(cue: Cue) {
   let _ = sound(cue);
 }

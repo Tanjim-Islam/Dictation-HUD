@@ -22,7 +22,7 @@ const settings: Settings = {
   noise_suppression: true,
   ai_refine: true,
   ai_provider: 'openrouter',
-  openrouter_model: 'dots-studio/dots-3-note-preview:free',
+  openrouter_model: 'openrouter/free',
   megallm_model: 'gpt-4o-mini',
   ollama_model: '',
   lmstudio_model: 'google/gemma-3-12b',
@@ -197,7 +197,7 @@ export function installMockBackend() {
       case 'get_hotkey':
         return delay('Ctrl+Shift+Alt+H') as Promise<T>;
       case 'list_refine_models':
-        return delay(['dots-studio/dots-3-note-preview:free', 'google/gemini-2.5-flash-lite', 'openai/gpt-4o-mini', 'anthropic/claude-haiku-4.5'], 400) as Promise<T>;
+        return delay(['openrouter/free', 'google/gemini-2.5-flash-lite', 'openai/gpt-4o-mini', 'anthropic/claude-haiku-4.5'], 400) as Promise<T>;
       case 'local_llm_status':
       case 'local_llm_start':
         return delay(
@@ -279,22 +279,27 @@ export function installMockBackend() {
         if (terms.some((t) => t.phrase.toLowerCase() === input.phrase.trim().toLowerCase() && (t.heard ?? '') === (input.heard ?? ''))) return Promise.reject(new Error('That entry already exists.'));
         const t: Term = { id: nextId++, phrase: input.phrase.trim(), heard: input.heard ?? null, source: 'manual', status: 'active', uses: 0, created_at: Date.now() };
         terms = [t, ...terms];
+        window.dispatchEvent(new Event('lexicon:changed'));
         return delay(t) as Promise<T>;
       }
       case 'dictionary_update': {
         const input = args.input as { phrase: string; heard?: string | null };
         terms = terms.map((t) => (t.id === args.id ? { ...t, phrase: input.phrase, heard: input.heard ?? null } : t));
+        window.dispatchEvent(new Event('lexicon:changed'));
         return delay(terms.find((t) => t.id === args.id)) as Promise<T>;
       }
       case 'dictionary_delete':
         terms = terms.filter((t) => t.id !== args.id);
+        window.dispatchEvent(new Event('lexicon:changed'));
         return delay(undefined as T);
       case 'dictionary_accept':
         terms = terms.map((t) => (t.id === args.id ? { ...t, status: 'active' } : t));
+        window.dispatchEvent(new Event('lexicon:changed'));
         return delay(undefined as T);
       case 'dictionary_import': {
         const lines = String(args.text).split('\n').filter((l) => l.trim());
         for (const l of lines) terms = [{ id: nextId++, phrase: l.split('->').pop()!.trim(), heard: l.includes('->') ? l.split('->')[0].trim() : null, source: 'import', status: 'active', uses: 0, created_at: Date.now() }, ...terms];
+        window.dispatchEvent(new Event('lexicon:changed'));
         return delay({ added: lines.length, skipped: 0 }) as Promise<T>;
       }
       case 'snippets_list':
@@ -303,15 +308,18 @@ export function installMockBackend() {
         const input = args.input as { trigger: string; expansion: string };
         const sn: Snippet = { id: nextId++, trigger: input.trigger.trim(), expansion: input.expansion, uses: 0, created_at: Date.now() };
         snippets = [sn, ...snippets];
+        window.dispatchEvent(new Event('lexicon:changed'));
         return delay(sn) as Promise<T>;
       }
       case 'snippets_update': {
         const input = args.input as { trigger: string; expansion: string };
         snippets = snippets.map((x) => (x.id === args.id ? { ...x, ...input } : x));
+        window.dispatchEvent(new Event('lexicon:changed'));
         return delay(snippets.find((x) => x.id === args.id)) as Promise<T>;
       }
       case 'snippets_delete':
         snippets = snippets.filter((x) => x.id !== args.id);
+        window.dispatchEvent(new Event('lexicon:changed'));
         return delay(undefined as T);
       case 'session_snapshot':
         return delay({ session_id: null, phase: 'idle', error: null }) as Promise<T>;

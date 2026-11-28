@@ -1,3 +1,4 @@
+import { credentialStore } from '@/lib/platform';
 // Pasting several ElevenLabs keys at once: detection and the toasts that report the result.
 // The pasted text goes to Rust once (`elevenlabs_pool_import`); results are counts only.
 import { toast } from 'sonner';
@@ -28,7 +29,7 @@ export async function importPasted(text: string, onFinished?: () => void) {
   const { report } = await api.pool.importText(text);
   const extra = summary(report);
   if (report.multi) {
-    if (report.added > 0) toast.success(`Added ${plural(report.added, 'API key')}`, { description: extra || 'Verified with ElevenLabs and stored in Windows Credential Manager.' });
+    if (report.added > 0) toast.success(`Added ${plural(report.added, 'API key')}`, { description: extra || `Verified with ElevenLabs and stored in ${credentialStore}.` });
     else toast.error('No new keys added', { description: extra });
   } else if (report.found > 1) {
     const first = report.added === 1 || report.duplicates === 1 ? 'The first key was added and is now active.' : `The first key was not added: ${extra}.`;

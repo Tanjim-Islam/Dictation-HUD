@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Copy, Minus, PanelLeft, Square, X } from 'lucide-react';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { IS_MAC } from '@/lib/platform';
 import { ThemeMenu } from './ThemeMenu';
 
 const inTauri = '__TAURI_INTERNALS__' in window;
@@ -35,10 +36,14 @@ export function TitleBar({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   useEffect(() => {
     if (!inTauri) return;
     const win = getCurrentWindow();
-    win.isMaximized().then(setMaximized).catch(() => {});
-    const un = win.onResized(() => {
-      win.isMaximized().then(setMaximized).catch(() => {});
-    });
+    // On a borderless Mac window Tao temporarily adds a title bar to answer isMaximized.
+    // Doing that during resize triggers another resize. Read the actual viewport instead.
+    const measure = () => {
+      if (IS_MAC) setMaximized(Math.abs(window.innerWidth - screen.availWidth) <= 2 && Math.abs(window.innerHeight - screen.availHeight) <= 2);
+      else win.isMaximized().then(setMaximized).catch(() => {});
+    };
+    measure();
+    const un = win.onResized(measure);
     return () => {
       un.then((f) => f());
     };

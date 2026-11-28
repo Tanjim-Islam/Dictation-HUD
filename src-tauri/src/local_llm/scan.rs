@@ -8,20 +8,20 @@ use super::{is_text_model_name, LocalApp, LocalModel};
 
 /// Where the app keeps models, honoring the user's custom folder.
 pub fn models_dir(app: LocalApp, p: &dyn Probe) -> Option<PathBuf> {
-  let home = p.env("USERPROFILE").map(PathBuf::from);
+  let home = super::detect::home(p);
   match app {
     LocalApp::Ollama => p
       .env("OLLAMA_MODELS")
       .map(PathBuf::from)
-      .or_else(|| home.map(|h| h.join(r".ollama\models"))),
+      .or_else(|| home.map(|h| h.join(".ollama/models"))),
     LocalApp::LmStudio => {
       let home = home?;
       let configured = p
-        .read(&home.join(r".lmstudio\settings.json"))
+        .read(&home.join(".lmstudio/settings.json"))
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v["downloadsFolder"].as_str().map(PathBuf::from))
         .filter(|d| !d.as_os_str().is_empty());
-      Some(configured.unwrap_or_else(|| home.join(r".lmstudio\models")))
+      Some(configured.unwrap_or_else(|| home.join(".lmstudio/models")))
     }
   }
 }

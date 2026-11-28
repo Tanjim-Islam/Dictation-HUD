@@ -2,7 +2,7 @@
 
 /// Selected tab inside a tabbed window (Windows 11 Notepad, browsers): tabs share one HWND,
 /// so a tab switch is invisible to window-level checks.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct TabPos {
   pub index: usize,
   pub count: usize,
@@ -12,7 +12,7 @@ pub struct TabPos {
 }
 
 /// The focused control when a session starts.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(serde::Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct FocusSnapshot {
   /// UI Automation runtime id of the focused element (empty if unknown).
   pub runtime_id: Vec<i32>,

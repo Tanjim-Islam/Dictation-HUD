@@ -6,7 +6,7 @@ on:
       - 'v*'
 
 jobs:
-  release:
+  windows:
     permissions:
       contents: write
     runs-on: windows-latest
@@ -60,6 +60,59 @@ jobs:
           tagName: v__VERSION__
           releaseName: 'Dictation HUD v__VERSION__'
           releaseBody: 'See the assets to download and install this version.'
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
+
+  macos:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-targets: false
+      - run: npm ci
+      - run: npm run check:versions
+      - name: Build universal installer and sign update
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          test -n "$SPARKLE_PRIVATE_KEY"
+          npm run package:mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-release
+          path: src-tauri/target/mac-release/*/*
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-release
+          path: mac
+      - name: Publish both platforms
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          dir=$(dirname "$(find mac -name appcast.xml -print -quit)")
+          gh release upload "$TAG" "$dir/appcast.xml" "$dir/Dictation-HUD-$version-universal.zip" "$dir/Dictation-HUD-$version-universal.dmg" --clobber
+          gh release view "$TAG" --json assets | jq -e '[.assets[].name] | index("latest.json") != null and any(.[]; endswith(".msi.sig")) and any(.[]; endswith(".msi"))'
+          gh release edit "$TAG" --draft=false

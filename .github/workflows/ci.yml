@@ -15,7 +15,10 @@ permissions:
 
 jobs:
   checks:
-    runs-on: windows-latest
+    strategy:
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     env:
       CARGO_BUILD_JOBS: 4
     steps:
@@ -40,11 +43,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-targets: ${{ runner.os == 'Windows' }}
 
       # rust-cache keeps compiled crates but deletes the files sherpa-onnx-sys downloads and copies
       # into target/, leaving empty folders. Its build script reruns only when its env changes and
       # trusts an existing lib folder, so clear the folder and rerun it when the libraries are gone.
       - name: Restore sherpa-onnx libraries
+        if: runner.os == 'Windows'
         shell: bash
         run: |
           if ! ls src-tauri/target/sherpa-onnx-prebuilt/*/lib/sherpa-onnx-c-api.lib >/dev/null 2>&1; then

@@ -81,7 +81,20 @@ fn free_bytes(path: &Path) -> Option<u64> {
   Some(avail)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn free_bytes(path: &Path) -> Option<u64> {
+  use std::os::unix::ffi::OsStrExt;
+  let existing = path.ancestors().find(|p| p.exists())?;
+  let path = std::ffi::CString::new(existing.as_os_str().as_bytes()).ok()?;
+  let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+  if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
+    return None;
+  }
+  let stats = unsafe { stats.assume_init() };
+  Some((stats.f_bavail as u64).saturating_mul(stats.f_frsize))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn free_bytes(_path: &Path) -> Option<u64> {
   None
 }

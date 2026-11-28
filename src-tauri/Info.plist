@@ -2,6 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>SUFeedURL</key>
+    <string>https://github.com/Tanjim-Islam/Dictation-HUD/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>ixqa8UUXZN0q1fiNI1q1acqbVC53TlnF4tiPtD9aLjI=</string>
+    <key>SUEnableAutomaticChecks</key><false/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Dictation HUD uses system audio for echo cancellation and to mute other apps during dictation.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Dictation HUD needs microphone access for speech-to-text.</string>
 </dict>

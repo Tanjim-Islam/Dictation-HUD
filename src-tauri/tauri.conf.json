@@ -18,6 +18,7 @@
     "devUrl": "http://localhost:5173"
   },
   "app": {
+    "macOSPrivateApi": true,
     "withGlobalTauri": true,
     "windows": [
       {
@@ -49,6 +50,7 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "shadow": false,
+        "acceptFirstMouse": true,
         "focusable": false,
         "focus": false
       }
@@ -84,11 +86,7 @@
       "binaries/dictation-asr"
     ],
     "resources": {
-      "resources/silero_vad.onnx": "silero_vad.onnx",
-      "binaries/onnxruntime.dll": "onnxruntime.dll",
-      "binaries/onnxruntime_providers_shared.dll": "onnxruntime_providers_shared.dll",
-      "binaries/sherpa-onnx-c-api.dll": "sherpa-onnx-c-api.dll",
-      "binaries/sherpa-onnx-cxx-api.dll": "sherpa-onnx-cxx-api.dll"
+      "resources/silero_vad.onnx": "silero_vad.onnx"
     }
   }
 }

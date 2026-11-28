@@ -1,4 +1,4 @@
-//! Provider secrets. Stored only in the OS credential store (Windows Credential Manager via
+//! Provider secrets. Stored only in the OS credential store (macOS Keychain or Windows Credential Manager via
 //! `keyring`). Never in the Tauri Store, SQLite, logs, or command results. There is no
 //! plaintext fallback: if the OS store fails, saving fails.
 
@@ -29,7 +29,7 @@ pub trait SecretStore: Send + Sync {
   fn delete(&self, name: &str) -> Result<(), CredentialError>;
 }
 
-/// Windows Credential Manager (generic credentials), one entry per secret name.
+/// Native credentials. macOS groups the keys under one Keychain access decision.
 pub struct OsSecretStore {
   service: String,
 }
@@ -60,6 +60,61 @@ fn error_kind(e: &keyring::Error) -> String {
   }
 }
 
+// An ad hoc signed update can prompt for Keychain access again. Keep all provider keys in
+// one protected login Keychain item so an update does not require a prompt for every key.
+#[cfg(target_os = "macos")]
+impl OsSecretStore {
+  fn mac_keys(&self) -> Result<(keyring::Entry, HashMap<String, String>), CredentialError> {
+    let entry = self.entry("provider-keys")?;
+    let keys = match entry.get_password() {
+      Ok(data) => serde_json::from_str(&data).map_err(|_| CredentialError::Store("invalid key data".into()))?,
+      Err(keyring::Error::NoEntry) => HashMap::new(),
+      Err(e) => return Err(CredentialError::Store(error_kind(&e))),
+    };
+    Ok((entry, keys))
+  }
+  fn update_mac_key(&self, name: &str, value: Option<&str>) -> Result<(), CredentialError> {
+    static WRITER: Mutex<()> = Mutex::new(());
+    let _lock = WRITER.lock().unwrap();
+    let (entry, mut keys) = self.mac_keys()?;
+    if let Some(secret) = value {
+      keys.insert(name.to_owned(), secret.to_owned());
+    } else if keys.remove(name).is_none() {
+      return Ok(());
+    }
+    if keys.is_empty() {
+      entry
+        .delete_credential()
+        .map_err(|e| CredentialError::Store(error_kind(&e)))?;
+    } else {
+      let data = serde_json::to_string(&keys).map_err(|_| CredentialError::Store("invalid key data".into()))?;
+      entry
+        .set_password(&data)
+        .map_err(|e| CredentialError::Store(error_kind(&e)))?;
+    }
+    let (_, saved) = self.mac_keys()?;
+    if saved.get(name).map(String::as_str) == value {
+      Ok(())
+    } else {
+      Err(CredentialError::Verify)
+    }
+  }
+}
+
+#[cfg(target_os = "macos")]
+impl SecretStore for OsSecretStore {
+  fn get(&self, name: &str) -> Option<String> {
+    self.mac_keys().ok()?.1.remove(name).filter(|v| !v.is_empty())
+  }
+  fn set(&self, name: &str, secret: &str) -> Result<(), CredentialError> {
+    self.update_mac_key(name, Some(secret))
+  }
+  fn delete(&self, name: &str) -> Result<(), CredentialError> {
+    self.update_mac_key(name, None)
+  }
+}
+
+#[cfg(not(target_os = "macos"))]
 impl SecretStore for OsSecretStore {
   fn get(&self, name: &str) -> Option<String> {
     self.entry(name).ok()?.get_password().ok().filter(|s| !s.is_empty())
@@ -187,7 +242,7 @@ mod tests {
   /// Exercises the real Windows Credential Manager with an isolated test service name and
   /// removes the entry afterwards.
   #[test]
-  #[cfg(target_os = "windows")]
+  #[cfg(any(windows, target_os = "macos"))]
   fn os_store_round_trip() {
     let store = OsSecretStore::new(format!("{SERVICE}.test-{}", uuid::Uuid::new_v4()));
     store.set("probe", "value-1").unwrap();

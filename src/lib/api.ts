@@ -229,7 +229,11 @@ export const api = {
   history: {
     list: (query: HistoryQuery) => invoke<HistoryItem[]>('history_list', { query }),
     detail: (id: string) => invoke<HistoryDetail>('history_detail', { id }),
-    audio: (id: string) => invoke<ArrayBuffer>('history_audio', { id }),
+    audio: async (id: string): Promise<ArrayBuffer> => {
+      // WebKit's message fallback transports Tauri binary responses as JSON byte arrays.
+      const data = await invoke<ArrayBuffer | number[]>('history_audio', { id });
+      return Array.isArray(data) ? Uint8Array.from(data).buffer : data;
+    },
     copy: (id: string) => invoke<void>('history_copy', { id }),
     retry: (id: string) => invoke<HistoryItem>('history_retry', { id }),
     recover: (id: string) => invoke<HistoryItem>('history_recover', { id }),
@@ -281,7 +285,11 @@ export function onLlmPull(cb: (e: LlmPullEvent) => void): Promise<UnlistenFn> {
 }
 
 export function onLexiconChange(cb: () => void): Promise<UnlistenFn> {
-  if (!('__TAURI_INTERNALS__' in window)) return Promise.resolve(() => {});
+  if (!('__TAURI_INTERNALS__' in window)) {
+    const listener = () => cb();
+    window.addEventListener('lexicon:changed', listener);
+    return Promise.resolve(() => window.removeEventListener('lexicon:changed', listener));
+  }
   return listen('lexicon://changed', () => cb());
 }
 

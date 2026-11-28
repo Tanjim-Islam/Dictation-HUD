@@ -1,7 +1,25 @@
 fn main() {
+  #[cfg(target_os = "macos")]
+  {
+    let mut build = cc::Build::new();
+    for file in ["Target", "Sparkle", "Audio"] {
+      let path = format!("macos/{file}.m");
+      println!("cargo:rerun-if-changed={path}");
+      build.file(path);
+    }
+    build
+      .flag("-fobjc-arc")
+      .flag("-mmacosx-version-min=14.2")
+      .flag("-Ftarget/sparkle")
+      .compile("dictation_mac");
+    for framework in ["AppKit", "ApplicationServices", "CoreAudio"] {
+      println!("cargo:rustc-link-lib=framework={framework}");
+    }
+  }
   // Declaring app commands makes Tauri require a permission per command, so each window's
   // capability lists exactly what it may invoke (see capabilities/*.json).
   let commands: &[&str] = &[
+    "sparkle_update",
     "session_intent",
     "session_snapshot",
     "set_hotkey",

@@ -8,10 +8,10 @@ use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
 
 pub const SETTINGS_VERSION: u32 = 3;
-pub const DEFAULT_OPENROUTER_MODEL: &str = "dots-studio/dots-3-note-preview:free";
+pub const DEFAULT_OPENROUTER_MODEL: &str = "openrouter/free";
 pub const DEFAULT_MEGALLM_MODEL: &str = "gpt-4o-mini";
 /// Former default that OpenRouter no longer serves (HTTP 404).
-const DEAD_OPENROUTER_MODELS: &[&str] = &["openai/gpt-oss-20b:free"];
+const DEAD_OPENROUTER_MODELS: &[&str] = &["openai/gpt-oss-20b:free", "dots-studio/dots-3-note-preview:free"];
 
 /// Every field has a default so an older or partial stored object keeps the fields it has
 /// instead of resetting everything.

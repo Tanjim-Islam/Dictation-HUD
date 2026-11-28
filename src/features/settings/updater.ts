@@ -1,3 +1,6 @@
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { IS_MAC } from '@/lib/platform';
 import { useSyncExternalStore } from 'react';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
@@ -12,6 +15,18 @@ export type State =
 // Module state so the tray "Check for updates" and Settings share one updater flow.
 let state: State = { status: 'idle' };
 let pending: Update | null = null;
+let sparkleListener: Promise<unknown> | undefined;
+let silentCheck = false;
+let previousState: State = { status: 'idle' };
+const isSparkle = () => IS_MAC && isTauri();
+async function sparkle(install: boolean) {
+  sparkleListener ??= listen<State>('sparkle://state', ({ payload }) => {
+    set(silentCheck && payload.status === 'error' ? previousState : payload);
+    silentCheck = false;
+  }).catch((error) => { sparkleListener = undefined; throw error; });
+  await sparkleListener;
+  await invoke('sparkle_update', { install });
+}
 const listeners = new Set<() => void>();
 const set = (s: State) => {
   state = s;
@@ -22,10 +37,16 @@ const set = (s: State) => {
 export async function checkForUpdates({ silent = false }: { silent?: boolean } = {}) {
   if (state.status === 'checking' || state.status === 'downloading' || state.status === 'ready') return;
   // A background check never hides an update that was already found.
-  if (silent && state.status === 'available') return;
+  if ((silent || isSparkle()) && state.status === 'available') return;
   const before = state;
   set({ status: 'checking' });
   try {
+    if (isSparkle()) {
+      silentCheck = silent;
+      previousState = before;
+      await sparkle(false);
+      return;
+    }
     pending = await check();
     set(pending ? { status: 'available', version: pending.version } : { status: 'uptodate' });
   } catch (e) {
@@ -51,6 +72,13 @@ export function startBackgroundChecks() {
 }
 
 export async function installUpdate() {
+  if (isSparkle()) {
+    if (state.status !== 'available') return;
+    set({ status: 'downloading', progress: 0 });
+    try { await sparkle(true); }
+    catch (e) { set({ status: 'error', message: String(e) }); }
+    return;
+  }
   if (!pending) return;
   let total = 0;
   let got = 0;

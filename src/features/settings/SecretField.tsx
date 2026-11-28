@@ -1,3 +1,4 @@
+import { credentialStore } from '@/lib/platform';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { Check, KeyRound, MoreHorizontal, RefreshCw, Trash2 } from 'lucide-react';
@@ -42,7 +43,7 @@ export function SecretField({
     try {
       await api.setProviderKey(provider, value);
       setValue('');
-      toast.success(`${name} key saved`, { description: 'Stored in Windows Credential Manager.' });
+      toast.success(`${name} key saved`, { description: `Stored in ${credentialStore}.` });
       onChanged();
     } catch (e) {
       toast.error(`${name} key not saved`, { description: errorMessage(e) });

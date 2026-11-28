@@ -53,8 +53,18 @@ impl ModelLocator for AppLocator {
   }
 
   fn vad_path(&self) -> Option<PathBuf> {
-    let p = self.app.path().resource_dir().ok()?.join("silero_vad.onnx");
-    p.exists().then_some(p)
+    let bundled = self.app.path().resource_dir().ok().map(|p| p.join("silero_vad.onnx"));
+    if let Some(path) = bundled.filter(|p| p.is_file()) {
+      return Some(path);
+    }
+    #[cfg(debug_assertions)]
+    {
+      let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/silero_vad.onnx");
+      if source.is_file() {
+        return Some(source);
+      }
+    }
+    None
   }
 
   fn enough_memory(&self, bytes: u64) -> bool {
@@ -76,7 +86,8 @@ fn models_root(app: &AppHandle) -> PathBuf {
     .path()
     .app_local_data_dir()
     .expect("app data dir")
-    .join(r"models\stt")
+    .join("models")
+    .join("stt")
 }
 
 /// Development builds may fall back to `.env`; release builds never read it.
@@ -122,9 +133,92 @@ impl PoolStorage for StorePoolStorage {
   }
 }
 
+/// Finder launches have no project working directory. A packaged app can explicitly import a
+/// local dotenv file once. Development launches also discover the repository's .env.
+fn import_provider_env(app: &AppHandle, store: &dyn SecretStore, pool: &ElevenLabsPool) -> Result<(), String> {
+  use sha2::{Digest, Sha256};
+  let mut args = std::env::args_os();
+  let explicit = args.any(|a| a == "--import-provider-env");
+  let path = if explicit {
+    PathBuf::from(args.next().ok_or("Missing provider env file path")?)
+  } else if cfg!(debug_assertions) {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../.env")
+  } else {
+    return Ok(());
+  };
+  if !explicit && !path.is_file() {
+    return Ok(());
+  }
+  let entries = dotenvy::from_path_iter(&path)
+    .map_err(|_| "Could not open provider env file")?
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(|_| "Could not parse provider env file")?;
+  let mut numbered = Vec::new();
+  let mut hash = Sha256::new();
+  for (name, value) in &entries {
+    if let Some(n) = name
+      .strip_prefix("ELEVENLABS_API_KEY_")
+      .and_then(|n| n.parse::<u32>().ok())
+      .filter(|&n| n > 0)
+    {
+      if !value.trim().is_empty() {
+        numbered.push((n, value.trim()));
+      }
+    }
+    if explicit && !value.trim().is_empty() {
+      let secure = match name.as_str() {
+        "DEEPGRAM_API_KEY" => Some(names::DEEPGRAM),
+        "OPENROUTER_API_KEY" => Some(names::OPENROUTER),
+        "MEGALLM_API_KEY" => Some(names::MEGALLM),
+        "ELEVENLABS_API_KEY" => {
+          numbered.push((0, value.trim()));
+          None
+        }
+        _ => None,
+      };
+      if let Some(key) = secure {
+        store.set(key, value.trim()).map_err(|e| e.to_string())?;
+      }
+    }
+  }
+  numbered.sort_by_key(|(n, _)| *n);
+  for (_, value) in &numbered {
+    hash.update(value.as_bytes());
+    hash.update([0]);
+  }
+  let fingerprint = format!("{:x}", hash.finalize());
+  let prefs = app.store("prefs.json").map_err(|e| e.to_string())?;
+  if numbered.is_empty()
+    || (!explicit
+      && prefs
+        .get("imported_dev_pool")
+        .is_some_and(|v| v.as_str() == Some(&fingerprint)))
+  {
+    return Ok(());
+  }
+  let view = pool.view();
+  let mut known: std::collections::HashSet<String> = view
+    .keys
+    .iter()
+    .filter_map(|k| store.get(&names::elevenlabs(&k.id)))
+    .collect();
+  for (_, secret) in numbered {
+    if known.insert(secret.to_owned()) {
+      pool
+        .import_unverified(secret)
+        .map_err(|_| "Could not store an ElevenLabs key")?;
+    }
+  }
+  if view.keys.is_empty() && known.len() > 1 {
+    pool.set_multi(true);
+  }
+  prefs.set("imported_dev_pool", fingerprint);
+  prefs.save().map_err(|e| e.to_string())
+}
+
 impl Services {
   pub fn init(app: &AppHandle) -> Self {
-    let secrets: Arc<dyn SecretStore> = Arc::new(OsSecretStore::new(credentials::SERVICE));
+    let secrets: Arc<dyn SecretStore> = Arc::new(OsSecretStore::new(&app.config().identifier));
     let pool = Arc::new(
       ElevenLabsPool::new(
         secrets.clone(),
@@ -139,6 +233,9 @@ impl Services {
     }));
 
     migrate_legacy_keys(app, secrets.as_ref(), &pool);
+    if let Err(message) = import_provider_env(app, secrets.as_ref(), &pool) {
+      tracing::warn!(%message, "provider key import failed");
+    }
 
     let dg_secrets = secrets.clone();
     let mut registry = Registry::default();

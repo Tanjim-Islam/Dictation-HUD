@@ -133,6 +133,18 @@ pub async fn history_audio(dir: State<'_, RecordingsDir>, id: String) -> Result<
   if !dir.contains(&path) {
     return Err("The recording is no longer available.".into());
   }
+  // Older macOS WebKit versions cannot decode Ogg Opus. Keep the archive compressed on disk.
+  #[cfg(target_os = "macos")]
+  let bytes = tauri::async_runtime::spawn_blocking(move || {
+    let pcm = decode_ogg_opus(&path)?;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    crate::audio::recording::write_wav_to(&pcm, &mut cursor)?;
+    Ok::<_, crate::audio::recording::RecordingError>(cursor.into_inner())
+  })
+  .await
+  .map_err(|e| e.to_string())?
+  .map_err(|_| "The recording could not be decoded.".to_string())?;
+  #[cfg(not(target_os = "macos"))]
   let bytes = tokio::fs::read(&path)
     .await
     .map_err(|_| "The recording could not be read.".to_string())?;
@@ -335,6 +347,15 @@ pub async fn history_show_export(app: AppHandle, path: String) -> Result<(), Str
   #[cfg(windows)]
   {
     let _ = std::process::Command::new("explorer").arg("/select,").arg(&p).spawn();
+  }
+  #[cfg(target_os = "macos")]
+  if !std::process::Command::new("/usr/bin/open")
+    .arg("-R")
+    .arg(&p)
+    .status()
+    .is_ok_and(|s| s.success())
+  {
+    return Err("Finder could not show the recording.".into());
   }
   Ok(())
 }

@@ -1,3 +1,4 @@
+import { credentialStore } from '@/lib/platform';
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { toast } from 'sonner';
@@ -103,7 +104,7 @@ function AddKeyForm({ onDone, autoFocus, cancellable = true, multi }: { onDone: 
     try {
       await api.pool.add(value);
       setValue('');
-      toast.success('Key added', { description: 'Verified with ElevenLabs and stored in Windows Credential Manager.' });
+      toast.success('Key added', { description: `Verified with ElevenLabs and stored in ${credentialStore}.` });
       onDone();
     } catch (e) {
       toast.error('Key not added', { description: errorMessage(e) });
@@ -323,7 +324,7 @@ export function ElevenLabsPool() {
         <AlertDialogContent>
           <AlertDialogTitle>Delete all ElevenLabs keys?</AlertDialogTitle>
           <AlertDialogDescription>
-            This removes {pool.keys.length} {pool.keys.length === 1 ? 'key' : 'keys'} from Windows Credential Manager. ElevenLabs dictation stops working until you add a key again.
+            This removes {pool.keys.length} {pool.keys.length === 1 ? 'key' : 'keys'} from {credentialStore}. ElevenLabs dictation stops working until you add a key again.
           </AlertDialogDescription>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -341,7 +342,7 @@ export function ElevenLabsPool() {
           </AlertDialogTitle>
           <AlertDialogDescription>
             ElevenLabs refused {refusedCount === 1 ? 'this key' : 'these keys'} although {refusedCount === 1 ? 'it shows' : 'they show'} credits, usually because a free account was flagged for unusual
-            activity. {refusedCount === 1 ? 'It is' : 'They are'} deleted from Windows Credential Manager. Your other keys stay.
+            activity. {refusedCount === 1 ? 'It is' : 'They are'} deleted from {credentialStore}. Your other keys stay.
           </AlertDialogDescription>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

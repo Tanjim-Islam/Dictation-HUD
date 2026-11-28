@@ -7,13 +7,13 @@
 
 # Dictation HUD
 
-**Speak anywhere on Windows. Your words land where you were typing, cleaned up and formatted.**
+**Speak anywhere on Windows or macOS. Your words land where you were typing, cleaned up and formatted.**
 
 An open source alternative to Wispr Flow, built with Tauri 2, Rust and React.
 
 [![Latest release](https://img.shields.io/github/v/release/Tanjim-Islam/Dictation-HUD?style=flat-square&color=1a1a1a&label=release)](https://github.com/Tanjim-Islam/Dictation-HUD/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Tanjim-Islam/Dictation-HUD/total?style=flat-square&color=1a1a1a)](https://github.com/Tanjim-Islam/Dictation-HUD/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-1a1a1a?style=flat-square&logo=windows11)](#install)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-1a1a1a?style=flat-square&logo=windows11)](#install)
 [![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202-1a1a1a?style=flat-square&logo=tauri)](https://tauri.app)
 [![Rust](https://img.shields.io/badge/core-Rust-1a1a1a?style=flat-square&logo=rust)](src-tauri)
 
@@ -100,7 +100,7 @@ In editors and terminals, say "camel case get user name" for `getUserName`, plus
 <td valign="top">
 
 ### 🌗 Light and dark
-A calm, warm interface with Light, Dark and System themes, from the title bar or Settings. The tray and taskbar icons follow your Windows taskbar theme.
+A calm, warm interface with Light, Dark and System themes, from the title bar or Settings. The Windows tray and Mac menu bar icons follow the system appearance.
 
 </td>
 </tr>
@@ -159,7 +159,7 @@ flowchart LR
 
 ## Privacy
 
-- 🔐 **Keys stay in Windows Credential Manager.** They never reach the web views and are never written to logs.
+- 🔐 **Keys stay in Windows Credential Manager or macOS Keychain.** They never reach the web views and are never written to logs.
 - 💾 **Your data stays on your computer.** Transcripts, recordings and your dictionary live in your app data folder (SQLite and Opus files). Recordings are kept 14 days by default; transcripts are kept.
 - 📡 **Only what you choose leaves.** Audio goes to the speech provider you pick. Text goes to an AI provider only when AI refinement is on.
 - 🚫 **Never from secure fields.** The optional context awareness never reads password or PIN fields, and that text is never saved.
@@ -170,7 +170,9 @@ flowchart LR
 2. Open **Settings**, choose Deepgram or ElevenLabs, and add an API key.
 3. Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>H</kbd> in any app and start talking.
 
-Updates are signed and install from inside the app when a new version is out.
+On macOS 14.2 or later, open the universal DMG and drag **Dictation HUD** to **Applications**. The same app runs on Apple silicon and Intel. If Gatekeeper blocks the first launch, use **System Settings > Privacy & Security > Open Anyway** for the downloaded app. Allow Microphone for dictation, Accessibility for pasting into other apps, and system audio capture for echo cancellation or muting. Calls and apps using the microphone keep their audio. Closing the window leaves the app in the menu bar.
+
+Windows uses its existing update service. The Mac app checks the GitHub release's `appcast.xml` and uses Sparkle to authenticate and install updates. The archive is signed with Ed25519. The app bundle uses ad hoc signing and has no Apple notarization.
 
 > [!TIP]
 > Using many free ElevenLabs accounts from one network can get them flagged for "unusual activity". Those keys still show full credit but are refused for live transcription. Dictation HUD sets such keys aside automatically and tells you why in Settings; a paid plan on the account fixes it.
@@ -182,7 +184,7 @@ Updates are signed and install from inside the app when a new version is out.
 
 <br>
 
-Prerequisites: Windows 10 or 11, Node 20+, Rust stable, CMake and Ninja (for the bundled Opus encoder), and the WebView2 runtime.
+Install Node 20+, Rust stable, CMake and Ninja. Windows 10/11 needs WebView2. On macOS, install the Xcode Command Line Tools. The first build downloads the pinned Sparkle framework and the local speech runtime.
 
 ```powershell
 npm ci
@@ -190,7 +192,13 @@ npm run dev              # the app with hot reload
 npm run dev:frontend     # the UI only, in a browser, with a mocked backend
 ```
 
-Development builds can read API keys from a `.env` file at the repo root (`DEEPGRAM_API_KEY`, `ELEVENLABS_API_KEY`, `OPENROUTER_API_KEY`, `MEGALLM_API_KEY`). Release builds never read `.env`; add keys in Settings.
+Development builds can read API keys from a `.env` file at the repo root (`DEEPGRAM_API_KEY`, `ELEVENLABS_API_KEY`, `OPENROUTER_API_KEY`, `MEGALLM_API_KEY`). Numbered ElevenLabs entries such as `ELEVENLABS_API_KEY_1` through `ELEVENLABS_API_KEY_35` are imported into the credential store in numeric order. A new pool with several keys starts in Multiple APIs mode. A repeated launch preserves edits to an already imported pool.
+
+A packaged app normally takes keys through Settings. To import the keys from a local file on Mac, quit the menu-bar app, then run the following from the folder containing that file. The import uses Keychain. The installer and update archives contain no provider keys.
+
+```sh
+open -a "/Applications/Dictation HUD.app" --args --import-provider-env "$PWD/.env"
+```
 
 </details>
 
@@ -219,6 +227,9 @@ npx tauri build --no-bundle
 <br>
 
 Signed installers are built by the release workflow when a `v<version>` tag is pushed. The version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json` must match the tag.
+
+
+Build the Mac installer and signed feed locally with `npm ci` followed by `npm run package:mac`. The DMG, update ZIP and appcast are written to `src-tauri/target/mac-release/<version>/`. The signing script uses the dedicated Sparkle Keychain account `com.r0ju.dictationhud`. CI uses the encrypted repository secret `SPARKLE_PRIVATE_KEY` for the same signing key. Keep this key for future releases. A release tag builds Windows and Mac, verifies the Mac signature against the bundled public key, and publishes the staged assets together.
 
 </details>
 

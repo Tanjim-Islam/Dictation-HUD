@@ -20,6 +20,7 @@ pub mod refine;
 pub mod services;
 pub mod session;
 pub mod settings;
+mod sparkle;
 pub mod target;
 pub mod textproc;
 pub mod transcript;
@@ -163,7 +164,7 @@ fn graceful_exit(app: &AppHandle) {
 }
 
 pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
-  tauri::Builder::default()
+  let app = tauri::Builder::default()
     .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
       show_main_window(app)
     }))
@@ -244,6 +245,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       }
     })
     .invoke_handler(tauri::generate_handler![
+      sparkle::sparkle_update,
       session_intent,
       session_snapshot,
       set_hotkey,
@@ -301,5 +303,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       dictionary::snippets_update,
       dictionary::snippets_delete,
     ])
-    .run(context)
+    .build(context)?;
+  app.run(|_handle, _event| {
+    #[cfg(target_os = "macos")]
+    if matches!(_event, tauri::RunEvent::Reopen { .. }) {
+      show_main_window(_handle);
+    }
+  });
+  Ok(())
 }

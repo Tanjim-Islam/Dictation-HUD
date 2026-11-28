@@ -43,7 +43,9 @@ pub fn default_hf_hub(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
   env("HF_HUB_CACHE")
     .map(PathBuf::from)
     .or_else(|| env("HF_HOME").map(|h| PathBuf::from(h).join("hub")))
-    .or_else(|| env("USERPROFILE").map(|h| PathBuf::from(h).join(r".cache\huggingface\hub")))
+    .or_else(|| {
+      env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|h| PathBuf::from(h).join(".cache/huggingface/hub"))
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -274,16 +276,11 @@ mod tests {
 
   #[test]
   fn hf_hub_location_follows_env() {
-    let env = |k: &str| match k {
-      "HF_HOME" => Some(r"D:\hf".to_string()),
-      "USERPROFILE" => Some(r"C:\Users\u".to_string()),
-      _ => None,
-    };
-    assert_eq!(default_hf_hub(env), Some(PathBuf::from(r"D:\hf\hub")));
-    let env = |k: &str| (k == "USERPROFILE").then(|| r"C:\Users\u".to_string());
-    assert_eq!(
-      default_hf_hub(env),
-      Some(PathBuf::from(r"C:\Users\u\.cache\huggingface\hub"))
-    );
+    let base = std::env::temp_dir();
+    let env = |k: &str| (k == "HF_HOME").then(|| base.to_string_lossy().into_owned());
+    assert_eq!(default_hf_hub(env), Some(base.join("hub")));
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let env = |k: &str| (k == home).then(|| base.to_string_lossy().into_owned());
+    assert_eq!(default_hf_hub(env), Some(base.join(".cache/huggingface/hub")));
   }
 }

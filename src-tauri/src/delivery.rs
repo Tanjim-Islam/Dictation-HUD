@@ -134,7 +134,7 @@ mod keys {
     }
   }
 
-  pub fn send_paste() -> bool {
+  pub fn send_paste(_: &super::Target) -> bool {
     let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
       r#type: INPUT_KEYBOARD,
       Anonymous: INPUT_0 {
@@ -159,10 +159,12 @@ mod keys {
   }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+use crate::target as keys;
+#[cfg(not(any(windows, target_os = "macos")))]
 mod keys {
   pub fn wait_modifiers_released(_: std::time::Duration) {}
-  pub fn send_paste() -> bool {
+  pub fn send_paste(_: &super::Target) -> bool {
     false
   }
 }
@@ -215,7 +217,7 @@ pub fn deliver(
     return Delivered::Copied(CopyReason::TabChanged);
   }
   std::thread::sleep(Duration::from_millis(40));
-  if !keys::send_paste() {
+  if !keys::send_paste(t) {
     return Delivered::Copied(CopyReason::KeystrokeFailed);
   }
   restore_clipboard_later(app.clone(), text.to_string(), previous);

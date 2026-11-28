@@ -15,6 +15,7 @@
     "core:window:allow-is-maximized",
     "updater:default",
     "process:allow-restart",
+    "allow-sparkle-update",
     "allow-session-intent",
     "allow-session-snapshot",
     "allow-set-hotkey",

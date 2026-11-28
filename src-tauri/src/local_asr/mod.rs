@@ -19,7 +19,16 @@ pub fn available_memory() -> Option<u64> {
   Some(s.ullAvailPhys)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn available_memory() -> Option<u64> {
+  extern "C" {
+    fn dh_available_memory() -> u64;
+  }
+  let bytes = unsafe { dh_available_memory() };
+  (bytes > 0).then_some(bytes)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn available_memory() -> Option<u64> {
   None
 }

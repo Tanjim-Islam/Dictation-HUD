@@ -501,6 +501,12 @@
           "markdownDescription": "Enables the snippets_update command without any pre-configured scope."
         },
         {
+          "description": "Enables the sparkle_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-sparkle-update",
+          "markdownDescription": "Enables the sparkle_update command without any pre-configured scope."
+        },
+        {
           "description": "Enables the test_provider command without any pre-configured scope.",
           "type": "string",
           "const": "allow-test-provider",
@@ -835,6 +841,12 @@
           "type": "string",
           "const": "deny-snippets-update",
           "markdownDescription": "Denies the snippets_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sparkle_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-sparkle-update",
+          "markdownDescription": "Denies the sparkle_update command without any pre-configured scope."
         },
         {
           "description": "Denies the test_provider command without any pre-configured scope.",

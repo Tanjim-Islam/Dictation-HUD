@@ -175,6 +175,10 @@ impl Host for TauriHost {
       db.start_attempt(&sid, "live", &s.stt_provider, s.stt_model(), &s.language),
     );
     // Capture the destination before anything else can take focus.
+    #[cfg(target_os = "macos")]
+    if s.auto_paste || s.context_awareness {
+      target::request_access();
+    }
     let target = target::capture();
     match &target {
       Some(t) => {
@@ -195,7 +199,9 @@ impl Host for TauriHost {
         let focus = target::focus_snapshot(t.hwnd);
         let secure = focus.as_ref().is_some_and(|f| f.secure);
         let context = if want_context && !secure {
-          target::text_before_caret(CONTEXT_CHARS)
+          focus
+            .as_ref()
+            .and_then(|f| target::context_before_caret(t.hwnd, f, CONTEXT_CHARS))
         } else {
           None
         };
