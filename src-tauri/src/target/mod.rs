@@ -144,6 +144,11 @@ mod stubs {
 #[cfg(not(any(windows, target_os = "macos")))]
 pub use stubs::*;
 
+#[cfg(not(target_os = "macos"))]
+pub fn context_before_caret(_: isize, _: &FocusSnapshot, max: usize) -> Option<String> {
+  text_before_caret(max)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -165,9 +170,4 @@ mod tests {
     assert_eq!(t("notepad.exe").app_label(), "Notepad");
     assert_eq!(t("obsidian.exe").app_label(), "Obsidian");
   }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn context_before_caret(_: isize, _: &FocusSnapshot, max: usize) -> Option<String> {
-  text_before_caret(max)
 }
