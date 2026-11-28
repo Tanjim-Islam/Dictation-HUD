@@ -513,6 +513,12 @@
           "markdownDescription": "Enables the test_provider command without any pre-configured scope."
         },
         {
+          "description": "Enables the toggle_main_zoom command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-toggle-main-zoom",
+          "markdownDescription": "Enables the toggle_main_zoom command without any pre-configured scope."
+        },
+        {
           "description": "Enables the update_settings command without any pre-configured scope.",
           "type": "string",
           "const": "allow-update-settings",
@@ -853,6 +859,12 @@
           "type": "string",
           "const": "deny-test-provider",
           "markdownDescription": "Denies the test_provider command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the toggle_main_zoom command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-toggle-main-zoom",
+          "markdownDescription": "Denies the toggle_main_zoom command without any pre-configured scope."
         },
         {
           "description": "Denies the update_settings command without any pre-configured scope.",

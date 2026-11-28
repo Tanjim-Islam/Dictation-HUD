@@ -16,6 +16,7 @@
     "updater:default",
     "process:allow-restart",
     "allow-sparkle-update",
+    "allow-toggle-main-zoom",
     "allow-session-intent",
     "allow-session-snapshot",
     "allow-set-hotkey",

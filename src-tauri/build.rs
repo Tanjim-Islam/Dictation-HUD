@@ -20,6 +20,7 @@ fn main() {
   // capability lists exactly what it may invoke (see capabilities/*.json).
   let commands: &[&str] = &[
     "sparkle_update",
+    "toggle_main_zoom",
     "session_intent",
     "session_snapshot",
     "set_hotkey",

@@ -131,3 +131,24 @@ void dh_place(void *ptr, bool anchored, int x, int y, int edge, double banner, d
     window.level = NSStatusWindowLevel;
     [window orderFrontRegardless];
 }
+
+// Tao's zoom query temporarily adds a title bar and can shrink a borderless window.
+void dh_toggle_main_zoom(void *ptr) {
+    NSWindow *window = (__bridge NSWindow *)ptr;
+    NSScreen *screen = window.screen;
+    if (!screen) return;
+    static NSRect restoreFrame;
+    NSRect work = screen.visibleFrame;
+    if (NSEqualRects(window.frame, work)) {
+        NSRect frame = restoreFrame;
+        if (NSIsEmptyRect(frame)) {
+            frame = NSInsetRect(work, MAX(0, (NSWidth(work) - window.minSize.width) / 4),
+                                     MAX(0, (NSHeight(work) - window.minSize.height) / 4));
+        }
+        if (!NSIntersectsRect(frame, work)) frame = [window constrainFrameRect:frame toScreen:screen];
+        [window setFrame:frame display:YES];
+    } else {
+        restoreFrame = window.frame;
+        [window setFrame:work display:YES];
+    }
+}

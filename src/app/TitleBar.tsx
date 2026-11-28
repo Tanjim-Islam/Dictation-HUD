@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Copy, Minus, PanelLeft, Square, X } from 'lucide-react';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -32,6 +33,7 @@ function CaptionButton({ label, onClick, children, danger }: { label: string; on
  */
 export function TitleBar({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const [maximized, setMaximized] = useState(false);
+  const doubleClick = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (!inTauri) return;
@@ -50,9 +52,21 @@ export function TitleBar({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   }, []);
 
   const win = inTauri ? getCurrentWindow() : null;
+  const toggleZoom = () => IS_MAC && win ? invoke('toggle_main_zoom') : win?.toggleMaximize();
 
   return (
-    <header className="flex h-[52px] shrink-0 select-none items-stretch" data-tauri-drag-region>
+    <header className="flex h-[52px] shrink-0 select-none items-stretch" data-tauri-drag-region
+      onMouseDown={(e) => {
+        doubleClick.current = IS_MAC && win && e.button === 0 && e.detail === 2 && (e.target as Element).hasAttribute('data-tauri-drag-region')
+          ? { x: e.clientX, y: e.clientY } : null;
+      }}
+      onMouseUp={(e) => {
+        const start = doubleClick.current;
+        doubleClick.current = null;
+        if (!start || !(e.target as Element).hasAttribute('data-tauri-drag-region') || start.x !== e.clientX || start.y !== e.clientY) return;
+        e.stopPropagation();
+        void toggleZoom();
+      }}>
       <div className="flex items-center gap-1 pl-3">
         <Tooltip content="Toggle sidebar">
           <button
@@ -73,7 +87,7 @@ export function TitleBar({ onToggleSidebar }: { onToggleSidebar: () => void }) {
         <CaptionButton label="Minimize" onClick={() => win?.minimize()}>
           <Minus className="size-4" />
         </CaptionButton>
-        <CaptionButton label={maximized ? 'Restore' : 'Maximize'} onClick={() => win?.toggleMaximize()}>
+        <CaptionButton label={maximized ? 'Restore' : 'Maximize'} onClick={toggleZoom}>
           {maximized ? <Copy className="size-[13px] -scale-x-100" /> : <Square className="size-[13px]" />}
         </CaptionButton>
         <CaptionButton label="Close" danger onClick={() => win?.close()}>

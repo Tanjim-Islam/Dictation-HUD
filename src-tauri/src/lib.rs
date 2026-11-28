@@ -119,6 +119,29 @@ fn show_main_window(app: &AppHandle) {
   }
 }
 
+#[tauri::command]
+fn toggle_main_zoom(window: tauri::WebviewWindow) -> Result<(), String> {
+  #[cfg(target_os = "macos")]
+  {
+    extern "C" {
+      fn dh_toggle_main_zoom(window: *mut std::ffi::c_void);
+    }
+    let main = window.clone();
+    window
+      .run_on_main_thread(move || {
+        if let Ok(ptr) = main.ns_window() {
+          unsafe { dh_toggle_main_zoom(ptr) }
+        }
+      })
+      .map_err(|e| e.to_string())
+  }
+  #[cfg(not(target_os = "macos"))]
+  {
+    let _ = window;
+    Err("Native Mac window zoom requires macOS.".into())
+  }
+}
+
 /// Remembers the main window size (logical pixels) for the next start.
 fn save_window_size(app: &AppHandle) {
   let Some(w) = app.get_webview_window("main") else {
@@ -127,7 +150,15 @@ fn save_window_size(app: &AppHandle) {
   let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) else {
     return;
   };
-  if w.is_maximized().unwrap_or(false) || w.is_minimized().unwrap_or(false) {
+  #[cfg(target_os = "macos")]
+  let maximized = w
+    .current_monitor()
+    .ok()
+    .flatten()
+    .is_some_and(|m| m.work_area().size == size);
+  #[cfg(not(target_os = "macos"))]
+  let maximized = w.is_maximized().unwrap_or(false);
+  if maximized || w.is_minimized().unwrap_or(false) {
     return;
   }
   let logical = size.to_logical::<f64>(scale);
@@ -246,6 +277,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
     })
     .invoke_handler(tauri::generate_handler![
       sparkle::sparkle_update,
+      toggle_main_zoom,
       session_intent,
       session_snapshot,
       set_hotkey,
