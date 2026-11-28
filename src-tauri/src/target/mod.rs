@@ -12,7 +12,7 @@ mod windows;
 
 pub use focus::{tab_changed, FocusSnapshot, TabPos};
 #[cfg(windows)]
-pub use uia::{focus_snapshot, focused_text, selected_tab, text_before_caret};
+pub use uia::{cursor_context, cursor_field_matches, focus_snapshot, focused_text, selected_tab, text_before_caret};
 
 use serde::Serialize;
 
@@ -135,6 +135,12 @@ mod stubs {
   }
   pub fn focused_text(_: usize) -> Option<(Vec<i32>, String)> {
     None
+  }
+  pub fn cursor_context() -> Option<crate::insertion::CursorContext> {
+    None
+  }
+  pub fn cursor_field_matches(_: &[i32]) -> bool {
+    false
   }
 }
 

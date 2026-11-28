@@ -81,6 +81,10 @@ fn models_root(app: &AppHandle) -> PathBuf {
 
 /// Development builds may fall back to `.env`; release builds never read it.
 pub fn dev_env(var: &str) -> Option<String> {
+  #[cfg(all(debug_assertions, feature = "test-helpers"))]
+  if test_mode() {
+    return None;
+  }
   if !cfg!(debug_assertions) {
     return None;
   }
@@ -89,6 +93,12 @@ pub fn dev_env(var: &str) -> Option<String> {
     .ok()
     .map(|s| s.trim().to_string())
     .filter(|s| !s.is_empty())
+}
+
+/// Native workflow tests must use a separate identifier, synthetic audio, and no real keys.
+#[cfg(all(debug_assertions, feature = "test-helpers"))]
+fn test_mode() -> bool {
+  std::env::var("DICTATION_TEST_MODE").as_deref() == Ok("1")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -125,6 +135,20 @@ impl PoolStorage for StorePoolStorage {
 impl Services {
   pub fn init(app: &AppHandle) -> Self {
     let secrets: Arc<dyn SecretStore> = Arc::new(OsSecretStore::new(credentials::SERVICE));
+    #[cfg(all(debug_assertions, feature = "test-helpers"))]
+    let secrets: Arc<dyn SecretStore> = if test_mode() {
+      assert!(
+        app.config().identifier.ends_with(".qa"),
+        "Native tests require an isolated .qa application identifier"
+      );
+      assert!(
+        std::env::var_os("DICTATION_TEST_AUDIO").is_some(),
+        "Native tests require synthetic audio"
+      );
+      Arc::new(credentials::MemorySecretStore::default())
+    } else {
+      secrets
+    };
     let pool = Arc::new(
       ElevenLabsPool::new(
         secrets.clone(),
@@ -146,6 +170,18 @@ impl Services {
       dg_secrets.get(names::DEEPGRAM).or_else(|| dev_env("DEEPGRAM_API_KEY"))
     }))));
     registry.register(Arc::new(ElevenLabs::new(pool.clone())));
+    #[cfg(all(debug_assertions, feature = "test-helpers"))]
+    if test_mode() {
+      use crate::providers::mock::{MockAdapter, MockBehavior};
+      registry.register(Arc::new(MockAdapter::new(
+        "deepgram",
+        MockBehavior::Transcribe(vec!["please send the quarterly report to city bank".into()]),
+      )));
+      registry.register(Arc::new(MockAdapter::new(
+        "elevenlabs",
+        MockBehavior::Transcribe(vec!["please send the monthly report to city bank".into()]),
+      )));
+    }
 
     let models = ModelsDir::new(models_root(app), default_hf_hub(|k| std::env::var(k).ok()));
     let removed = models_for(&models, &crate::settings::load(app)).cleanup_parts();

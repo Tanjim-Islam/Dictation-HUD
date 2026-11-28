@@ -106,6 +106,8 @@ A calm, warm interface with Light, Dark and System themes, from the title bar or
 </tr>
 </table>
 
+Quick paste, one-step History corrections, retry comparisons, multi-recording drafts, and cursor-aware pasting are described in the [writing workflows guide](docs/writing-workflows.md).
+
 ## A closer look
 
 <table>

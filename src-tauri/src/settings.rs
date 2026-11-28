@@ -21,6 +21,8 @@ pub struct Settings {
   pub version: u32,
   // Delivery
   pub auto_paste: bool,
+  /// Adapt prose to the local caret boundaries. No surrounding text leaves the device.
+  pub smart_paste: bool,
   pub autostart: bool,
   // Speech to text
   pub stt_provider: String,
@@ -84,6 +86,7 @@ impl Default for Settings {
     Self {
       version: SETTINGS_VERSION,
       auto_paste: true,
+      smart_paste: true,
       autostart: false,
       stt_provider: "deepgram".into(),
       deepgram_model: "nova-3".into(),
@@ -197,6 +200,7 @@ impl Settings {
 #[serde(default)]
 pub struct SettingsPatch {
   pub auto_paste: Option<bool>,
+  pub smart_paste: Option<bool>,
   pub stt_provider: Option<String>,
   pub deepgram_model: Option<String>,
   pub elevenlabs_model: Option<String>,
@@ -235,6 +239,7 @@ impl SettingsPatch {
     }
     has!(
       auto_paste,
+      smart_paste,
       stt_provider,
       deepgram_model,
       elevenlabs_model,
@@ -270,6 +275,7 @@ impl SettingsPatch {
     }
     set!(
       auto_paste,
+      smart_paste,
       echo_cancellation,
       noise_suppression,
       mute_audio,

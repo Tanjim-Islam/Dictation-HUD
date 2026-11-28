@@ -15,10 +15,9 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
-use crate::delivery::{self, Delivered};
 use crate::services::Services;
 use crate::settings::SettingsPatch;
-use crate::{commands, flowbar, settings, target};
+use crate::{commands, settings};
 
 const TRAY_ID: &str = "main";
 const TRAY_ON_DARK: &[u8] = include_bytes!("../icons/tray-light.png");
@@ -228,6 +227,13 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     None::<&str>,
   )?)?;
   menu.append(&MenuItem::with_id(app, "shortcuts", "Shortcuts", true, None::<&str>)?)?;
+  menu.append(&MenuItem::with_id(
+    app,
+    "paste_before_ai",
+    "Paste last, before AI",
+    true,
+    None::<&str>,
+  )?)?;
   menu.append(&sep()?)?;
   menu.append(&mic)?;
   menu.append(&lang)?;
@@ -267,28 +273,7 @@ fn set(app: &AppHandle, patch: SettingsPatch) {
 /// Pastes the most recent completed transcript into the last application window, with the
 /// same safety rules as a dictation (copy only if that window is gone or blocked).
 fn paste_last(app: &AppHandle) {
-  let app = app.clone();
-  tauri::async_runtime::spawn_blocking(move || {
-    let text = match app.state::<crate::db::Db>().last_final_text() {
-      Ok(Some(t)) => t,
-      _ => {
-        flowbar::notice(&app, "No transcript to paste yet.");
-        return;
-      }
-    };
-    let target = target::last_app_target();
-    let result = delivery::deliver(&app, &text, target.as_ref(), None, true);
-    match result {
-      Delivered::Pasted => tracing::info!("pasted last transcript"),
-      Delivered::Copied(reason) => {
-        tracing::info!(reason = reason.code(), "last transcript copied");
-        if let Some(msg) = reason.notice() {
-          flowbar::notice(&app, msg);
-        }
-      }
-      Delivered::Failed => flowbar::notice(&app, "Could not copy or paste the text."),
-    }
-  });
+  crate::quick_paste::from_shortcut(app, crate::db::versions::TextVariant::Final);
 }
 
 pub fn build(app: &tauri::App, on_quit: fn(&AppHandle)) -> tauri::Result<()> {
@@ -317,6 +302,7 @@ pub fn build(app: &tauri::App, on_quit: fn(&AppHandle)) -> tauri::Result<()> {
           let _ = app.emit(CHECK_UPDATES_EVENT, ());
         }
         "paste_last" => paste_last(app),
+        "paste_before_ai" => crate::quick_paste::from_shortcut(app, crate::db::versions::TextVariant::BeforeAi),
         "shortcuts" => {
           show_main(app);
           let _ = app.emit(OPEN_SETTINGS_EVENT, "general");

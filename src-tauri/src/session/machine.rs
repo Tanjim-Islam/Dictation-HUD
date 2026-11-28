@@ -133,6 +133,7 @@ impl TimerKind {
 pub enum Processed {
   Text(String),
   Empty,
+  Failed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -141,6 +142,7 @@ pub enum DeliveryOutcome {
   Pasted,
   Copied,
   Failed,
+  Draft,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,6 +204,8 @@ pub struct Snapshot {
   pub phase: Phase,
   pub error: Option<String>,
   pub reconnecting: bool,
+  /// Host-supplied metadata. The pure machine only controls lifecycle fields.
+  pub is_draft: bool,
 }
 
 pub struct Machine {
@@ -251,6 +255,7 @@ impl Machine {
     Snapshot {
       session_id: self.active_id().map(|id| id.to_string()),
       phase: self.phase(),
+      is_draft: false,
       reconnecting: self.reconnecting
         && matches!(self.phase(), Phase::Preparing | Phase::Listening | Phase::Finalizing),
       error: match &self.state {
@@ -436,6 +441,17 @@ impl Machine {
         }
         Processed::Empty => {
           self.record(&mut fx, id, Outcome::NoSpeech);
+          self.state = State::Idle;
+          fx.push(Effect::Publish);
+        }
+        Processed::Failed => {
+          self.record(
+            &mut fx,
+            id,
+            Outcome::Failed {
+              error: EngineError::Provider("could not save transcript".into()),
+            },
+          );
           self.state = State::Idle;
           fx.push(Effect::Publish);
         }

@@ -146,13 +146,18 @@ impl TauriHost {
 
 impl Host for TauriHost {
   fn publish(&self, snapshot: &Snapshot) {
+    let mut snapshot = snapshot.clone();
+    snapshot.is_draft = snapshot
+      .session_id
+      .as_deref()
+      .is_some_and(|id| self.db().draft_for_session(id).ok().flatten().is_some());
     let anchor = snapshot.session_id.as_deref().and_then(|sid| {
       let id = uuid::Uuid::parse_str(sid).ok()?;
       self.targets.lock().unwrap().get(&id).cloned().flatten().map(|t| t.hwnd)
     });
     self.recording_changed(snapshot.phase);
     flowbar::present(&self.app, snapshot.phase, anchor, snapshot.error.as_deref());
-    let _ = self.app.emit(SNAPSHOT_EVENT, snapshot);
+    let _ = self.app.emit(SNAPSHOT_EVENT, &snapshot);
   }
 
   fn created(&self, id: SessionId, trigger: Trigger) {
@@ -328,7 +333,7 @@ impl Host for TauriHost {
           // Persist every stage before delivery starts.
           let db = app.state::<Db>();
           db_warn("count_uses", db.count_uses(&o.corrections, &o.snippets));
-          db_warn(
+          let saved = db_warn(
             "save_processing",
             db.save_processing(
               &sid,
@@ -341,8 +346,18 @@ impl Host for TauriHost {
                 refine_status: o.refine_status,
               },
             ),
-          );
-          Processed::Text(o.final_text.clone())
+          )
+          .is_some();
+          let _ = app.emit(crate::drafts::DRAFT_EVENT, ());
+          if saved {
+            Processed::Text(o.final_text.clone())
+          } else {
+            flowbar::notice(
+              &app,
+              "Could not save the transcript. Recover the recording from History.",
+            );
+            Processed::Failed
+          }
         }
       };
       session.send(Input::Processed(id, result)).await;
@@ -350,6 +365,19 @@ impl Host for TauriHost {
   }
 
   fn deliver(&self, id: SessionId, text: String, session: &SessionHandle) {
+    // Only the actor's accepted delivery appends a draft chunk, never cancelled processing.
+    match self.db().append_draft_session(&id.to_string()) {
+      Ok(true) => {
+        flowbar::notice(&self.app, "Draft saved. Use your dictation shortcut to continue.");
+        session.try_send(Input::Delivered(id, DeliveryOutcome::Draft));
+        return;
+      }
+      Err(_) => {
+        session.try_send(Input::Delivered(id, DeliveryOutcome::Failed));
+        return;
+      }
+      Ok(false) => {}
+    }
     let app = self.app.clone();
     let session = session.clone();
     let target = self.targets.lock().unwrap().get(&id).cloned().flatten();
@@ -362,7 +390,7 @@ impl Host for TauriHost {
       let tab = focus.as_ref().and_then(|f| f.tab.clone());
       let pasted_text = text.clone();
       let result = tauri::async_runtime::spawn_blocking(move || {
-        delivery::deliver(&reasons_app, &text, target.as_ref(), tab, auto_paste)
+        delivery::deliver_with_options(&reasons_app, &text, target.as_ref(), tab, auto_paste, s.smart_paste)
       })
       .await
       .unwrap_or(Delivered::Failed);
@@ -404,6 +432,7 @@ impl Host for TauriHost {
           DeliveryOutcome::Pasted => "pasted",
           DeliveryOutcome::Copied => "copied",
           DeliveryOutcome::Failed => "failed",
+          DeliveryOutcome::Draft => "draft",
         }),
       ),
       Outcome::NoSpeech => (sessions::status::NO_SPEECH, None, None),
@@ -441,6 +470,7 @@ impl Host for TauriHost {
       ),
     );
     let _ = self.app.emit(HISTORY_EVENT, ());
+    let _ = self.app.emit(crate::drafts::DRAFT_EVENT, ());
   }
 }
 

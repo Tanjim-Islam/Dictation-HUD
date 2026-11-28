@@ -42,10 +42,17 @@ export function GeneralSection() {
       <SectionTitle>General</SectionTitle>
       <Group>
         <Row title="Dictation shortcut" description="Press once to start, press again to finish." control={<ShortcutField />} />
+        <Row title="Paste last dictation" description="Paste the version you kept in History." control={<ShortcutField action="paste_last" />} />
+        <Row title="Paste before AI" description="Paste the last dictation with formatting, before AI refinement." control={<ShortcutField action="paste_before_ai" />} />
         <Row
           title="Paste automatically"
           description="Insert the transcript into the app you were using. When off, it is only copied to the clipboard."
           control={<Switch aria-label="Paste automatically" checked={settings.auto_paste} onCheckedChange={(v) => update({ auto_paste: v })} />}
+        />
+        <Row
+          title="Smart pasting"
+          description="Match nearby spaces, sentence starts, and punctuation. Cursor text stays on this device. Code editors and unreadable fields keep the original text."
+          control={<Switch aria-label="Smart pasting" checked={settings.smart_paste} onCheckedChange={(v) => update({ smart_paste: v })} />}
         />
         <Row
           title="Smart formatting"

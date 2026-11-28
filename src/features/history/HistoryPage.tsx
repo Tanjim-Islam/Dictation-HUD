@@ -10,6 +10,7 @@ import { dayKey, dayLabel } from './format';
 import { HistoryDetailDialog } from './HistoryDetailDialog';
 import { HistoryRow } from './HistoryRow';
 import { PlayerProvider } from './player';
+import { DraftCard } from './DraftCard';
 
 const PAGE = 60;
 
@@ -172,6 +173,13 @@ export function HistoryPage({ onOpenInsights }: { onOpenInsights?: () => void })
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [openCorrection, setOpenCorrection] = useState(false);
+  const correctionTrigger = useRef<HTMLElement | null>(null);
+  const openDetail = useCallback((id: string, trigger?: HTMLButtonElement) => {
+    correctionTrigger.current = trigger ?? null;
+    setOpenCorrection(!!trigger);
+    setOpen(id);
+  }, []);
   const query = useDebounced(search.trim(), 180);
   const count = useRef(PAGE);
   const sentinel = useRef<HTMLDivElement>(null);
@@ -244,13 +252,14 @@ export function HistoryPage({ onOpenInsights }: { onOpenInsights?: () => void })
 
   return (
     <PlayerProvider>
-      <HistoryActionsProvider onDeleted={onDeleted}>
+      <HistoryActionsProvider onDeleted={onDeleted} onCompare={openDetail}>
         <div className="mx-auto max-w-[768px]">
           <h1 className="text-2xl font-semibold tracking-[-0.01em]">{greeting()}</h1>
           <div className="mt-7 flex gap-4">
             <DictateCard />
             <HomeStats today={today} onOpen={onOpenInsights} />
           </div>
+          <DraftCard />
           <Toolbar filter={filter} onFilter={setFilter} search={search} onSearch={setSearch} />
           {loading ? (
             <div className="flex justify-center py-16">
@@ -264,7 +273,7 @@ export function HistoryPage({ onOpenInsights }: { onOpenInsights?: () => void })
                 <h2 className="mb-3 text-xs font-medium uppercase tracking-[0.08em] text-ink-muted">{g.label}</h2>
                 <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-panel">
                   {g.items.map((it) => (
-                    <HistoryRow key={it.id} item={it} onOpen={setOpen} />
+                    <HistoryRow key={it.id} item={it} onOpen={openDetail} />
                   ))}
                 </div>
               </section>
@@ -277,7 +286,7 @@ export function HistoryPage({ onOpenInsights }: { onOpenInsights?: () => void })
             </div>
           )}
         </div>
-        <HistoryDetailDialog id={open} onClose={closeDetail} />
+        <HistoryDetailDialog id={open} openCorrection={openCorrection} onCorrectionChange={setOpenCorrection} returnFocus={correctionTrigger} onClose={closeDetail} />
       </HistoryActionsProvider>
     </PlayerProvider>
   );
