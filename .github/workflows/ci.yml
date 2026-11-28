@@ -16,8 +16,9 @@ permissions:
 jobs:
   checks:
     strategy:
+      fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        os: [windows-latest, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     env:
       CARGO_BUILD_JOBS: 4
