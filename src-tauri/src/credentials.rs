@@ -107,18 +107,13 @@ impl SecretStore for MemorySecretStore {
 pub mod names {
   pub const DEEPGRAM: &str = "deepgram";
   pub const OPENROUTER: &str = "openrouter";
-  pub const MEGALLM: &str = "megallm";
   pub fn elevenlabs(key_id: &str) -> String {
     format!("elevenlabs:{key_id}")
   }
 }
 
 /// Legacy plaintext store keys (Tauri Store `prefs.json`) and their secure names.
-pub const LEGACY_KEYS: &[(&str, &str)] = &[
-  ("deepgram_key", names::DEEPGRAM),
-  ("openrouter_key", names::OPENROUTER),
-  ("megallm_key", names::MEGALLM),
-];
+pub const LEGACY_KEYS: &[(&str, &str)] = &[("deepgram_key", names::DEEPGRAM), ("openrouter_key", names::OPENROUTER)];
 pub const LEGACY_ELEVENLABS_KEY: &str = "elevenlabs_key";
 
 /// Moves one legacy plaintext secret into the secure store. Order matters: write secure, verify

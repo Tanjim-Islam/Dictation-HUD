@@ -285,7 +285,7 @@ impl Host for TauriHost {
     }
     // Load a local refinement model while the user is still speaking.
     if s.ai_refine {
-      if let Some(local) = refine::provider(&s.ai_provider).local {
+      if let Some(local) = refine::provider(&s.ai_provider).and_then(|p| p.local) {
         let model = s.refine_model().to_string();
         if !model.is_empty() {
           tauri::async_runtime::spawn(crate::local_llm::server::warm_up(local, model));
@@ -604,9 +604,17 @@ pub async fn process_text_with(
   if (!s.ai_refine && !force_refine) || !prepared.has_prose() {
     return Some(off(formatted));
   }
-  let p = refine::provider(&s.ai_provider);
+  let Some(p) = refine::provider(&s.ai_provider) else {
+    return Some(off(formatted));
+  };
   let model = s.refine_model().to_string();
-  let key = app.state::<Services>().refine_key(p);
+  let services = app.state::<Services>();
+  let key = if p.id == "custom" {
+    s.custom_refinement
+      .key(crate::custom::Operation::Refinement, services.secrets.as_ref())
+  } else {
+    services.refine_key(p)
+  };
   let req = refine::Request {
     text: &prepared.text,
     vocabulary: &lex.vocabulary,
@@ -620,16 +628,8 @@ pub async fn process_text_with(
       refine::LIVE_TIMEOUT
     },
   };
-  let (final_text, refine_status) = match refine::refine(p, key, &model, &req).await {
-    Ok(refined) => match textproc::finish(&refined, &prepared.expansions) {
-      Ok(text) => (text, "ok"),
-      Err(_) => {
-        tracing::warn!("refinement altered a snippet placeholder; using formatted text");
-        (formatted.clone(), "failed")
-      }
-    },
-    Err(_) => (formatted.clone(), "failed"),
-  };
+  let result = refine::refine(p, key, &model, &req, Some(&s.custom_refinement)).await;
+  let (final_text, refine_status) = refine::finish(result, &prepared.expansions, &formatted);
   Some(ProcessOutput {
     formatted,
     final_text,

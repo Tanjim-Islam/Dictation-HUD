@@ -386,15 +386,18 @@ pub fn finalize_staging(staging: &Path, archive: &Path) -> Result<EncodedInfo, R
   Ok(info)
 }
 
-/// Writes 16 kHz mono PCM as a standard 16-bit WAV (for "Extract audio").
-pub fn write_wav(pcm: &[i16], out: &Path) -> Result<(), RecordingError> {
-  let spec = hound::WavSpec {
+pub(crate) fn wav_spec() -> hound::WavSpec {
+  hound::WavSpec {
     channels: 1,
     sample_rate: SAMPLE_RATE,
     bits_per_sample: 16,
     sample_format: hound::SampleFormat::Int,
-  };
-  let mut w = hound::WavWriter::create(out, spec).map_err(|e| RecordingError::Io(e.to_string()))?;
+  }
+}
+
+/// Writes 16 kHz mono PCM as a standard 16-bit WAV (for "Extract audio").
+pub fn write_wav(pcm: &[i16], out: &Path) -> Result<(), RecordingError> {
+  let mut w = hound::WavWriter::create(out, wav_spec()).map_err(|e| RecordingError::Io(e.to_string()))?;
   for s in pcm {
     w.write_sample(*s).map_err(|e| RecordingError::Io(e.to_string()))?;
   }

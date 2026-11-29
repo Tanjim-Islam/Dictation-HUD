@@ -49,7 +49,14 @@ async fn main() {
   };
   for round in ["cold", "warm"] {
     let t = Instant::now();
-    let out = refine::refine(refine::provider(app.id()), None, &model, &req).await;
+    let out = refine::refine(
+      refine::provider(app.id()).expect("local provider"),
+      None,
+      &model,
+      &req,
+      None,
+    )
+    .await;
     println!("{round}: {} ms -> {out:?}", t.elapsed().as_millis());
     tokio::time::sleep(Duration::from_millis(200)).await;
   }

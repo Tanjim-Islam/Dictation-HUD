@@ -21,6 +21,7 @@ fn main() {
     "get_autostart",
     "get_settings",
     "update_settings",
+    "save_custom_connection",
     "providers_overview",
     "set_provider_key",
     "clear_provider_key",

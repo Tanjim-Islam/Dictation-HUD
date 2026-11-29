@@ -218,10 +218,13 @@ async fn retranscribe(app: &AppHandle, id: &str, options: Option<RetryOptions>, 
     .registry
     .get(&requested.provider)
     .ok_or("The selected speech provider is not available.")?;
-  if !adapter.configured() {
-    return Err(provider_message(&ProviderError::MissingKey));
-  }
   let descriptor = adapter.descriptor();
+  if !adapter.configured() {
+    return Err(format!(
+      "Set up {} in Speech to text settings before retrying this recording.",
+      descriptor.name
+    ));
+  }
   if descriptor.model(&requested.model).is_none() {
     return Err("Choose an available speech model.".into());
   }
@@ -342,18 +345,23 @@ pub async fn history_retry_refinement(
   let out = process_text_with(&app, &raw, true, None, original_target(&db, &id)?)
     .await
     .ok_or("There is no transcript to refine.")?;
+  save_refinement_retry(&db, &id, &raw, &out)?;
+  changed(&app);
+  item(&db, &id)
+}
+
+fn save_refinement_retry(db: &Db, id: &str, raw: &str, out: &ProcessOutput) -> Result<(), String> {
   if out.refine_status != "ok" {
     return Err("AI refinement failed. The transcript was not changed.".into());
   }
+  let selected = db.selected_version(id).map_err(db_err)?;
   let attempt = db
-    .versions(&id)
+    .versions(id)
     .map_err(db_err)?
     .into_iter()
-    .find(|v| Some(v.id) == db.selected_version(&id).ok().flatten())
+    .find(|v| Some(v.id) == selected)
     .and_then(|v| v.attempt_id);
-  save_output(&db, &id, &raw, &out, attempt, "refinement", true)?;
-  changed(&app);
-  item(&db, &id)
+  save_output(db, id, raw, out, attempt, "refinement", true)
 }
 
 #[tauri::command]
@@ -553,6 +561,39 @@ pub fn start_retention(app: &AppHandle) {
 mod tests {
   use super::*;
   use crate::db::sessions::NewSession;
+
+  #[test]
+  fn rejected_retry_preserves_the_previously_selected_history_version() {
+    let db = Db::open_in_memory().unwrap();
+    let raw = "can you help me";
+    db.create_session(&NewSession {
+      id: "one",
+      trigger: "tray",
+      provider: "fixture",
+      model: "fixture",
+      language: "en",
+      retry_of: None,
+    })
+    .unwrap();
+    let mut output = ProcessOutput {
+      formatted: raw.into(),
+      final_text: "Can you help me?".into(),
+      refine_provider: None,
+      refine_model: None,
+      refine_status: "ok",
+      corrections: vec![],
+      snippets: vec![],
+    };
+    save_refinement_retry(&db, "one", raw, &output).unwrap();
+    let selected = db.selected_version("one").unwrap().unwrap();
+    output.final_text = raw.to_owned();
+    output.refine_status = "failed";
+    assert!(save_refinement_retry(&db, "one", raw, &output).is_err());
+    assert_eq!(db.selected_version("one").unwrap(), Some(selected));
+    let versions = db.versions("one").unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0].final_text, "Can you help me?");
+  }
 
   #[test]
   fn sweep_deletes_only_expired_recordings_and_keeps_text() {
