@@ -34,12 +34,10 @@ def click(root, name):
     # Chromium exposes aria-expanded buttons through ExpandCollapse instead of Invoke.
     if invoke := button.GetInvokePattern():
         invoke.Invoke()
-    elif action := button.GetLegacyIAccessiblePattern():
-        action.DoDefaultAction()
     else:
         button.SetFocus()
-        assert ui.GetFocusedControl().Name == name
-        button.SendKeys("{Enter}")
+        wait_for(lambda: ui.GetFocusedControl().Name == name, "Could not focus " + name)
+        ui.SendKeys("{Enter}")
 
 
 def capture(element):
