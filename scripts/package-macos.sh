@@ -18,6 +18,10 @@ for binary in "$app/Contents/MacOS/dictation-hud" "$app/Contents/MacOS/dictation
   lipo -verify_arch x86_64 "$binary"
 done
 codesign --verify --deep --strict "$app"
+# Ad hoc signatures have no Team ID, so the host needs this entitlement to load Sparkle.
+codesign -d --entitlements - --xml "$app" |
+  /usr/bin/plutil -extract 'com\.apple\.security\.cs\.disable-library-validation' raw - |
+  grep -qx true
 mkdir -p "$out"
 stage=$(mktemp -d "$out/.pack.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -38,7 +42,9 @@ item = ET.parse(feed).find('./channel/item/enclosure')
 ns = '{http://www.andymatuschak.org/xml-namespaces/sparkle}'
 assert item is not None and item.get(ns+'edSignature') and int(item.get('length')) == archive.stat().st_size
 assert item.get('url').endswith('/'+archive.name)
-key = plistlib.loads(info.read_bytes())['SUPublicEDKey']
+metadata = plistlib.loads(info.read_bytes())
+assert metadata['SUFeedURL'] == 'https://github.com/Tanjim-Islam/Dictation-HUD/releases/download/v2.3.0/appcast.xml'
+key = metadata['SUPublicEDKey']
 subprocess.run(['swift','scripts/verify-sparkle.swift',str(archive),item.get(ns+'edSignature'),key], check=True)
 PY
 ditto "$app" "$stage/disk/Dictation HUD.app"
