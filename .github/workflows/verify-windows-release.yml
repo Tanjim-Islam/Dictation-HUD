@@ -44,7 +44,7 @@ jobs:
       - name: Exercise the installed app
         shell: pwsh
         run: |
-          python -m pip install --disable-pip-version-check uiautomation==2.0.29 Pillow
+          python -m pip install --disable-pip-version-check uiautomation==2.0.29 Pillow==13.0.0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/test-installed-release.py
       - uses: actions/upload-artifact@v4

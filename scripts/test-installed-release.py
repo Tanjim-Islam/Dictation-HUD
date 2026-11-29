@@ -31,7 +31,15 @@ def control(root, name, kind=None):
 def click(root, name):
     button = control(root, name, "Button")
     wait_for(lambda: button.IsEnabled, "Disabled button: " + name)
-    button.GetInvokePattern().Invoke()
+    # Chromium exposes aria-expanded buttons through ExpandCollapse instead of Invoke.
+    if invoke := button.GetInvokePattern():
+        invoke.Invoke()
+    elif action := button.GetLegacyIAccessiblePattern():
+        action.DoDefaultAction()
+    else:
+        button.SetFocus()
+        assert ui.GetFocusedControl().Name == name
+        button.SendKeys("{Enter}")
 
 
 def capture(element):
@@ -42,7 +50,7 @@ def capture(element):
 
 def verify_colors(element, background, foreground):
     image = capture(element)
-    pixels = list(image.getdata())
+    pixels = list(image.get_flattened_data())
     assert pixels.count(background) > 8, f"Missing background {background} in {element.Name}"
     # Antialiasing blends small strokes with their background.
     assert any(max(abs(a - b) for a, b in zip(pixel, foreground)) <= 12 for pixel in pixels), (
