@@ -14,14 +14,28 @@ const invoke = (page, command, args = {}) =>
 
 async function attach() {
   const endpoint = 'http://127.0.0.1:37261';
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const response = await fetch(endpoint + '/json/list').catch(() => null);
-    if (response?.ok && (await response.json()).some((target) => target.url.endsWith('/#/flowbar'))) {
-      return chromium.connectOverCDP(endpoint);
+  let lastStatus = 'No debugging endpoint';
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const response = await fetch(endpoint + '/json/version').catch(() => null);
+    if (response?.ok) {
+      const browser = await chromium.connectOverCDP(endpoint);
+      const context = browser.contexts()[0];
+      const main = /^https?:\/\/tauri\.localhost\/?$/;
+      const flow = /^https?:\/\/tauri\.localhost\/#\/flowbar$/;
+      for (let poll = 0; poll < 120; poll++) {
+        const pages = context.pages();
+        const page = pages.find((view) => main.test(view.url()));
+        const bar = pages.find((view) => flow.test(view.url()));
+        if (page && bar) return { browser, page, bar };
+        lastStatus = 'Window URLs: ' + JSON.stringify(pages.map((view) => view.url()));
+        await delay(300);
+      }
+      await browser.close();
+      break;
     }
     await delay(300);
   }
-  throw new Error('The installed WebViews did not start');
+  throw new Error('Could not attach to the installed windows. ' + lastStatus);
 }
 
 // Populate the two History status badges without using a physical microphone or a paid provider.
@@ -54,12 +68,8 @@ async function accessibility(page, label) {
 
 async function verify() {
   assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Run only on a disposable GitHub Actions runner');
-  const browser = await attach();
+  const { browser, page, bar } = await attach();
   try {
-    const views = browser.contexts().flatMap((context) => context.pages());
-    const page = views.find((view) => view.url() === 'http://tauri.localhost/');
-    const bar = views.find((view) => view.url() === 'http://tauri.localhost/#/flowbar');
-    assert.ok(page && bar, 'Both installed windows are required');
     page.setDefaultTimeout(10000);
     await page.getByText('No dictations yet', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.__TAURI__.app.getVersion()), process.env.RELEASE_TAG.slice(1));

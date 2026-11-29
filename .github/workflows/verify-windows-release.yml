@@ -47,10 +47,17 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:NODE_PATH = Join-Path $deps 'node_modules'
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=37261'
-          $app = Start-Process (Join-Path $env:ProgramFiles 'Dictation HUD/dictation-hud.exe') -PassThru
+          $exe = Join-Path $env:ProgramFiles 'Dictation HUD/dictation-hud.exe'
+          $app = Start-Process $exe -WorkingDirectory (Split-Path $exe) -PassThru
           try {
             node scripts/test-installed-release.cjs
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($LASTEXITCODE) {
+              $result = $LASTEXITCODE
+              Write-Output "App exited: $($app.HasExited), exit code: $($app.ExitCode)"
+              Get-Process dictation-hud,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Name,Id,SessionId | Out-Host
+              Get-NetTCPConnection -LocalPort 37261 -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress,OwningProcess | Out-Host
+              exit $result
+            }
           } finally {
             if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
           }
