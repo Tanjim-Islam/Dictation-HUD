@@ -30,14 +30,12 @@ async fn live_speech_question_reaches_refinement_as_dictation() {
   let bytes = base64::engine::general_purpose::STANDARD
     .decode(encoded.trim())
     .unwrap();
+  let (samples, remainder) = bytes.as_chunks::<2>();
   assert!(
-    !bytes.starts_with(b"RIFF") && bytes.len() > 16_000 && bytes.len().is_multiple_of(2),
+    !bytes.starts_with(b"RIFF") && bytes.len() > 16_000 && remainder.is_empty(),
     "expected raw synthetic PCM"
   );
-  let mut pcm: Vec<_> = bytes
-    .chunks_exact(2)
-    .map(|s| i16::from_le_bytes([s[0], s[1]]))
-    .collect();
+  let mut pcm: Vec<_> = samples.iter().copied().map(i16::from_le_bytes).collect();
   pcm.resize(pcm.len() + 16_000, 0);
   let prefs = std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap()).join("com.r0ju.dictationhud/prefs.json");
   let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(prefs).unwrap()).unwrap();
