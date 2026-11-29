@@ -10,7 +10,7 @@ export const buttonVariants = cva(
         outline: 'border border-border bg-panel text-ink hover:bg-surface',
         ghost: 'text-ink hover:bg-surface-strong',
         subtle: 'text-ink-muted hover:bg-surface-strong hover:text-ink',
-        danger: 'bg-danger text-white hover:bg-danger/90',
+        danger: 'bg-danger text-panel hover:bg-danger/90',
         'danger-ghost': 'text-danger hover:bg-danger-soft',
       },
       size: {
