@@ -19,9 +19,9 @@ jobs:
       RELEASE_TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-python@v5
         with:
-          node-version: 24
+          python-version: '3.13'
       - name: Download and install the published MSI
         shell: pwsh
         env:
@@ -44,33 +44,9 @@ jobs:
       - name: Exercise the installed app
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $deps = Join-Path $env:RUNNER_TEMP 'hud-ui-tools'
-          npm install --prefix $deps --no-audit --no-fund --ignore-scripts playwright-core@1.65.1 axe-core@4.14.1
+          python -m pip install --disable-pip-version-check uiautomation==2.0.29 Pillow
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:NODE_PATH = Join-Path $deps 'node_modules'
-          $exe = Join-Path $env:ProgramFiles 'Dictation HUD/dictation-hud.exe'
-          $start = [Diagnostics.ProcessStartInfo]::new($exe)
-          $start.UseShellExecute = $false
-          $start.WorkingDirectory = Split-Path $exe
-          $start.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-port=37261 --remote-debugging-address=127.0.0.1'
-          $start.Environment['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $env:RUNNER_TEMP 'installed-hud-webview'
-          $app = [Diagnostics.Process]::Start($start)
-          try {
-            node scripts/test-installed-release.cjs
-            if ($LASTEXITCODE) {
-              $result = $LASTEXITCODE
-              Write-Output "App exited: $($app.HasExited), exit code: $($app.ExitCode)"
-              Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ForEach-Object {
-                $flags = [regex]::Matches($_.CommandLine, '--(?:remote-debugging-[\w-]+|type)=[^\s"]+') | ForEach-Object Value
-                Write-Output "WebView $($_.ProcessId) [$flags]"
-              }
-              Get-NetTCPConnection -LocalPort 37261 -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress,OwningProcess | Out-Host
-              exit $result
-            }
-          } finally {
-            if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
-          }
+          python scripts/test-installed-release.py
       - uses: actions/upload-artifact@v4
         with:
           name: installed-drafts-${{ inputs.tag }}
