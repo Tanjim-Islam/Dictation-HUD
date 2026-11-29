@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>SUFeedURL</key>
-    <string>https://github.com/Tanjim-Islam/Dictation-HUD/releases/latest/download/appcast.xml</string>
+    <string>https://github.com/Tanjim-Islam/Dictation-HUD/releases/download/v2.3.0/appcast.xml</string>
     <key>SUPublicEDKey</key>
     <string>ixqa8UUXZN0q1fiNI1q1acqbVC53TlnF4tiPtD9aLjI=</string>
     <key>SUEnableAutomaticChecks</key><false/>

@@ -116,3 +116,31 @@ jobs:
           gh release upload "$TAG" "$dir/appcast.xml" "$dir/Dictation-HUD-$version-universal.zip" "$dir/Dictation-HUD-$version-universal.dmg" --clobber
           gh release view "$TAG" --json assets | jq -e '[.assets[].name] | index("latest.json") != null and any(.[]; endswith(".msi.sig")) and any(.[]; endswith(".msi"))'
           gh release edit "$TAG" --draft=false
+
+  update-mac-feed:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: stable-mac-update-feed
+      cancel-in-progress: false
+    steps:
+      - name: Point the installed app's feed at the newest stable Mac release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          newest=$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" | jq -er '
+            [.[][] | select(.draft == false and .prerelease == false)
+             | select(.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+$"))
+             | (.tag_name | ltrimstr("v")) as $version
+             | [.assets[] | select(.state == "uploaded") | .name] as $assets
+             | select(($assets | index("appcast.xml")) != null and
+                      ($assets | index("Dictation-HUD-" + $version + "-universal.zip")) != null)]
+            | max_by(.tag_name | ltrimstr("v") | split(".") | map(tonumber)) | .tag_name')
+          if [[ "$newest" != "v2.3.0" ]]; then
+            gh release download "$newest" --pattern appcast.xml
+            gh release upload v2.3.0 appcast.xml --clobber
+          fi

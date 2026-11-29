@@ -172,7 +172,7 @@ flowchart LR
 
 On macOS 14.2 or later, open the universal DMG and drag **Dictation HUD** to **Applications**. The same app runs on Apple silicon and Intel. If Gatekeeper blocks the first launch, use **System Settings > Privacy & Security > Open Anyway** for the downloaded app. Allow Microphone for dictation, Accessibility for pasting into other apps, and system audio capture for echo cancellation or muting. Calls and apps using the microphone keep their audio. Closing the window leaves the app in the menu bar.
 
-Windows uses its existing update service. The Mac app checks the GitHub release's `appcast.xml` and uses Sparkle to authenticate and install updates. The archive is signed with Ed25519. The app bundle uses ad hoc signing and has no Apple notarization.
+Windows uses its existing update service. The Mac app checks `appcast.xml` on the v2.3.0 release. The release workflow keeps that feed pointed at the newest stable Mac update, including when the newest GitHub release contains only Windows files. Sparkle authenticates the update ZIP with Ed25519. The app bundle uses ad hoc signing and has no Apple notarization.
 
 > [!TIP]
 > Using many free ElevenLabs accounts from one network can get them flagged for "unusual activity". Those keys still show full credit but are refused for live transcription. Dictation HUD sets such keys aside automatically and tells you why in Settings; a paid plan on the account fixes it.
