@@ -133,6 +133,12 @@ pub struct Helper {
 }
 
 impl Helper {
+  pub fn finalize_timeout(&self, audio_duration: Duration) -> Duration {
+    // A cold CPU model can still be loading when capture stops. Allow up to eight times
+    // the recording length for buffered speech, in addition to the load and flush limits.
+    (self.limits.load + self.limits.flush).saturating_add(audio_duration.saturating_mul(8))
+  }
+
   pub fn new(launcher: Arc<dyn Launcher>, limits: Limits) -> Arc<Self> {
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4)) as i32;
     Arc::new(Self {
@@ -374,6 +380,7 @@ pub mod testing {
   #[derive(Clone, Copy, PartialEq)]
   pub enum Fake {
     Normal,
+    DelayedLoad,
     CrashOnAudio,
     HangOnFlush,
     LoadFails,
@@ -410,7 +417,12 @@ pub mod testing {
                 kind: ErrorKind::Load,
                 detail: "missing tokens.txt".into(),
               }),
-              Request::Load { .. } => out.push(Reply::Loaded { ms: 1 }),
+              Request::Load { .. } => {
+                if mode == Fake::DelayedLoad {
+                  tokio::time::sleep(Duration::from_millis(3500)).await;
+                }
+                out.push(Reply::Loaded { ms: 1 });
+              }
               Request::Audio if mode == Fake::CrashOnAudio => return,
               Request::Audio => {
                 frames += 1;

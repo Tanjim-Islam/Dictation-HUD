@@ -4,7 +4,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
 use super::host::Host;
-use super::machine::{Effect, Input, Machine, Snapshot};
+use super::machine::{Effect, Input, Machine, Snapshot, TimerKind};
 
 enum Msg {
   Input(Input),
@@ -85,8 +85,12 @@ pub fn spawn_with<H: Host>(host: Arc<H>, mut machine: Machine) -> SessionHandle 
           Effect::CancelEngine(id) => host.cancel_engine(id),
           Effect::StartTimer(id, kind) => {
             let h = me.clone();
+            let mut delay = Duration::from_millis(kind.millis());
+            if kind == TimerKind::Finalize {
+              delay = host.finalize_timeout(id, delay);
+            }
             tauri::async_runtime::spawn(async move {
-              tokio::time::sleep(Duration::from_millis(kind.millis())).await;
+              tokio::time::sleep(delay).await;
               h.send(Input::Timeout(id, kind)).await;
             });
           }
@@ -158,6 +162,10 @@ mod tests {
     fn finish_engine(&self, _id: SessionId) {
       self.push("finish".into());
     }
+    fn finalize_timeout(&self, id: SessionId, default: Duration) -> Duration {
+      self.push(format!("finalize_timer:{id}"));
+      default
+    }
     fn cancel_engine(&self, _id: SessionId) {
       self.push("cancel".into());
     }
@@ -215,6 +223,7 @@ mod tests {
       let log = host.entries();
       assert_eq!(log.iter().filter(|e| *e == "start").count(), 1);
       assert_eq!(log.iter().filter(|e| *e == "finish").count(), 1);
+      assert!(log.contains(&format!("finalize_timer:{id}")));
       assert!(log.contains(&"deliver:hello.".to_string()));
       assert!(log.iter().any(|e| e.starts_with("record:Completed")));
     });

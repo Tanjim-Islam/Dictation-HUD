@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::audio::capture::{Capture, CaptureConfig, CaptureOutputs, CaptureStats, FrameSink};
 use crate::audio::levels::{LevelFrame, LevelMeter};
-use crate::providers::{AudioMsg, Registry, StreamCtx, SttEvent};
+use crate::providers::{AudioMsg, Registry, StreamCtx, SttAdapter, SttEvent};
 use crate::session::machine::{EngineError, EngineEvent, Input, SessionId, Trigger};
 use crate::session::SessionHandle;
 
@@ -64,11 +64,19 @@ impl EngineHooks {
 
 pub struct EngineHandle {
   pub session_id: SessionId,
+  adapter: Option<Arc<dyn SttAdapter>>,
+  started: Instant,
   finish: Option<oneshot::Sender<()>>,
   cancel: CancellationToken,
 }
 
 impl EngineHandle {
+  pub fn finalize_timeout(&self, default: Duration) -> Duration {
+    self.adapter.as_ref().map_or(default, |adapter| {
+      adapter.finalize_timeout(self.started.elapsed(), default)
+    })
+  }
+
   pub fn finish(&mut self) {
     if let Some(tx) = self.finish.take() {
       let _ = tx.send(());
@@ -89,12 +97,14 @@ pub fn start(
 ) -> EngineHandle {
   let (finish_tx, finish_rx) = oneshot::channel();
   let cancel = CancellationToken::new();
+  let adapter = registry.get(&cfg.provider);
   let handle = EngineHandle {
     session_id: id,
+    adapter: adapter.clone(),
+    started: Instant::now(),
     finish: Some(finish_tx),
     cancel: cancel.clone(),
   };
-  let adapter = registry.get(&cfg.provider);
   tauri::async_runtime::spawn(run(adapter, cfg, id, session, hooks, finish_rx, cancel));
   handle
 }

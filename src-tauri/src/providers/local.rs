@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::{AudioMsg, ModelInfo, ProviderDescriptor, ProviderError, StreamCtx, SttAdapter, SttEvent};
 use crate::local_asr::catalog::{self, CATALOG, DEFAULT_MODEL};
@@ -70,6 +71,10 @@ impl SttAdapter for LocalAdapter {
 
   fn configured(&self) -> bool {
     CATALOG.iter().any(|m| self.locator.model_dir(m.id).is_some())
+  }
+
+  fn finalize_timeout(&self, audio_duration: Duration, default: Duration) -> Duration {
+    default.max(self.helper.finalize_timeout(audio_duration))
   }
 
   fn spawn(&self, mut ctx: StreamCtx) {

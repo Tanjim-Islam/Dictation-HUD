@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -297,6 +298,16 @@ impl Host for TauriHost {
 
   fn finish_engine(&self, id: SessionId) {
     self.with_engine(id, |h| h.finish());
+  }
+
+  fn finalize_timeout(&self, id: SessionId, default: Duration) -> Duration {
+    self
+      .engine
+      .lock()
+      .unwrap()
+      .as_ref()
+      .filter(|h| h.session_id == id)
+      .map_or(default, |h| h.finalize_timeout(default))
   }
 
   fn cancel_engine(&self, id: SessionId) {

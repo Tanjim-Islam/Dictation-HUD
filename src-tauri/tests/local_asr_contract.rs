@@ -66,6 +66,18 @@ async fn transcribes_through_the_helper() {
 }
 
 #[tokio::test]
+async fn replay_allows_a_cold_model_to_finish_after_the_cloud_deadline() {
+  let a = adapter(Fake::DelayedLoad, true, true);
+  let options = a.descriptor().resolve("parakeet-v3", "en", vec![]).unwrap();
+  let pace = replay::Pace {
+    speed: 0,
+    finalize_timeout: Duration::ZERO,
+  };
+  let text = replay::transcribe(a, options, &[1; 1600], pace, CancellationToken::new()).await;
+  assert_eq!(text.unwrap(), "world");
+}
+
+#[tokio::test]
 async fn crash_fails_without_any_cloud_fallback() {
   let err = run(adapter(Fake::CrashOnAudio, true, true), "en").await.unwrap_err();
   assert_eq!(err, ProviderError::Protocol("local engine stopped".into()));

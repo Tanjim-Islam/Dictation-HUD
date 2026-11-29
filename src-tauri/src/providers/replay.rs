@@ -45,6 +45,8 @@ pub async fn transcribe(
   let (audio_tx, audio_rx) = mpsc::channel(pcm.len() / CHUNK + 2);
   let (events_tx, mut events_rx) = mpsc::channel(256);
   let stream_cancel = cancel.child_token();
+  let audio_duration = Duration::from_secs_f64(pcm.len() as f64 / SAMPLE_RATE as f64);
+  let finalize_timeout = adapter.finalize_timeout(audio_duration, pace.finalize_timeout);
   adapter.spawn(StreamCtx {
     session_id: id,
     options,
@@ -81,7 +83,7 @@ pub async fn transcribe(
   // acknowledgment, so long recordings get a few seconds per 20 s on top of the send time.
   let checkpoints = pcm.len() / (20 * SAMPLE_RATE as usize) + 1;
   let ack_allowance = Duration::from_secs(3) * checkpoints as u32;
-  let deadline = tokio::time::Instant::now() + send_time + ack_allowance + pace.finalize_timeout;
+  let deadline = tokio::time::Instant::now() + send_time + ack_allowance + finalize_timeout;
   let hard_deadline = deadline + Duration::from_millis(super::RECOVERY_BUDGET_MS);
   let mut recovering = false;
   let mut finals: Vec<String> = Vec::new();
