@@ -75,7 +75,7 @@ export function LocalModelPicker({ provider, name, value, onChange }: Props) {
         description="If the model fails or times out, the formatted transcript is pasted instead."
         control={
           <Select value={models.some((m) => m.id === value) ? value : undefined} onValueChange={onChange} disabled={models.length === 0}>
-            <SelectTrigger className="w-[300px]" aria-label="AI model">
+            <SelectTrigger className="w-[300px] max-w-full" aria-label={`AI model, ${models.find((m) => m.id === value)?.name ?? (models.length ? 'Choose a model' : 'No models')}`}>
               <SelectValue placeholder={models.length ? 'Choose a model' : 'No models'} />
             </SelectTrigger>
             <SelectContent>

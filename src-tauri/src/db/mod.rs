@@ -155,6 +155,7 @@ const MIGRATIONS: &[&str] = &[
     appended INTEGER NOT NULL DEFAULT 0
   );
   "#,
+  "DROP INDEX IF EXISTS sessions_created; CREATE INDEX sessions_created ON sessions(created_at DESC, id DESC);",
 ];
 
 pub struct Db {

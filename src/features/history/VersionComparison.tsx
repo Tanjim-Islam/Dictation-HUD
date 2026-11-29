@@ -65,6 +65,7 @@ export function VersionComparison({
   const [comparison, setComparison] = useState<number | null>(null);
   const [working, setWorking] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [catalogLoading, setCatalogLoading] = useState(false);
   useEffect(() => {
     let alive = true;
     Promise.all([api.providersOverview(), api.getSettings()])
@@ -72,7 +73,7 @@ export function VersionComparison({
         if (!alive) return;
         setOverview(o);
         const p =
-          o.stt.find((p) => p.id !== d.provider && p.configured) ??
+          o.stt.find((p) => p.id !== d.provider && p.configured && p.models.length > 0) ??
           o.stt.find((p) => p.id === s.stt_provider) ??
           o.stt[0];
         if (p) {
@@ -91,6 +92,26 @@ export function VersionComparison({
       alive = false;
     };
   }, [d.id, d.provider, d.language]);
+  const remoteCatalog = !!overview?.stt.find((p) => p.id === options.provider)?.remote_model_setting;
+  useEffect(() => {
+    if (!remoteCatalog) return;
+    let active = true;
+    setCatalogLoading(true);
+    void api.providersOverview(false).then((next) => {
+      if (!active) return;
+      setOverview(next);
+      setLoadError('');
+      const provider = next.stt.find((p) => p.id === options.provider);
+      if (!provider) return;
+      setOptions((previous) => {
+        if (previous.provider !== provider.id || provider.models.some((m) => m.id === previous.model)) return previous;
+        const model = provider.models.find((m) => m.id === provider.default_model);
+        return { ...previous, model: model?.id ?? '', language: model?.languages.includes(previous.language) ? previous.language : 'multi' };
+      });
+    }).catch((e) => { if (active) setLoadError(errorMessage(e)); })
+      .finally(() => { if (active) setCatalogLoading(false); });
+    return () => { active = false; };
+  }, [options.provider, remoteCatalog]);
   const selected = d.versions.find((v) => v.id === d.selected_version_id);
   const other =
     d.versions.find((v) => v.id === comparison && v.id !== selected?.id) ??
@@ -125,7 +146,7 @@ export function VersionComparison({
       </p>
       {d.audio_state === 'encoded' && (
         <div className="mt-3 space-y-2 rounded-xl border border-border p-3">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid gap-2 sm:grid-cols-2">
             <Select
               value={options.provider}
               onValueChange={(id) => {
@@ -165,9 +186,9 @@ export function VersionComparison({
                     : (m?.languages[0] ?? 'multi'),
                 });
               }}
-              disabled={busy}
+              disabled={busy || !provider?.models.length}
             >
-              <SelectTrigger aria-label="Retry speech model">
+              <SelectTrigger aria-label="Retry speech model" title={model?.name} className="h-auto min-h-9 py-1.5 [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]">
                 <SelectValue placeholder="Speech model" />
               </SelectTrigger>
               <SelectContent>
@@ -183,7 +204,7 @@ export function VersionComparison({
             <Select
               value={options.language}
               onValueChange={(language) => setOptions({ ...options, language })}
-              disabled={busy}
+              disabled={busy || !model}
             >
               <SelectTrigger aria-label="Retry language" className="flex-1">
                 <SelectValue placeholder="Language" />
@@ -209,16 +230,19 @@ export function VersionComparison({
               {working ? 'Working…' : 'Try recording'}
             </Button>
           </div>
-          {loadError && (
+          {remoteCatalog && provider?.models.length === 0 && !overview?.speech_catalog_error && (
+            <p role="status" className="text-xs text-ink-muted">{catalogLoading ? 'Loading transcription models…' : 'No transcription models are available.'}</p>
+          )}
+          {(loadError || (remoteCatalog && overview?.speech_catalog_error)) && (
             <p role="alert" className="text-xs text-danger">
-              {loadError}
+              {loadError || overview?.speech_catalog_error}
             </p>
           )}
         </div>
       )}
       {other && (
         <>
-          <div className="mt-3 grid grid-cols-2 gap-3">
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <div className="min-w-0 rounded-xl border border-border p-3">
               <div className="mb-3 text-xs font-medium text-ink-muted">
                 Kept version{selected ? ` · #${d.versions.indexOf(selected) + 1}` : ''}
@@ -227,7 +251,7 @@ export function VersionComparison({
             </div>
             <div className="min-w-0 rounded-xl border border-border p-3">
               <Select value={String(other.id)} onValueChange={(v) => setComparison(Number(v))}>
-                <SelectTrigger aria-label="Comparison version" className="mb-3 h-8 text-xs">
+                <SelectTrigger aria-label="Comparison version" className="mb-3 h-auto min-h-8 py-1 text-xs [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

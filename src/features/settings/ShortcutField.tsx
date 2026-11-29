@@ -41,6 +41,8 @@ export function ShortcutField({ action = 'dictate' }: { action?: ShortcutAction 
     if (!open) return;
     setCaptured([]);
     const onKey = (e: KeyboardEvent) => {
+      const commandModifier = e.ctrlKey || e.altKey || e.metaKey;
+      if (!commandModifier && (e.key === 'Tab' || (!e.shiftKey && ['Enter', ' '].includes(e.key)))) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
@@ -48,7 +50,7 @@ export function ShortcutField({ action = 'dictate' }: { action?: ShortcutAction 
         return;
       }
       const keys = eventToKeyArray(e);
-      if (keys.length) setCaptured(keys);
+      if (keys.some((k) => !['Ctrl', 'Shift', 'Alt', 'Cmd'].includes(k))) setCaptured(keys);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -77,7 +79,7 @@ export function ShortcutField({ action = 'dictate' }: { action?: ShortcutAction 
 
   return (
     <>
-      <div className="flex items-center gap-3">
+      <div className="flex max-w-full flex-wrap items-center gap-3">
         {combo && <Keycaps combo={combo} />}
         <Button variant="secondary" className="w-[120px]" onClick={() => setOpen(true)}>
           Change

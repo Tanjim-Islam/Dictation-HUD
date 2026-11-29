@@ -41,7 +41,18 @@ pub async fn get_settings(app: AppHandle) -> Result<Settings, String> {
 }
 
 #[tauri::command]
-pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Settings, String> {
+pub async fn update_settings(
+  app: AppHandle,
+  services: State<'_, Services>,
+  patch: SettingsPatch,
+) -> Result<Settings, String> {
+  if patch
+    .openrouter_stt_model
+    .as_deref()
+    .is_some_and(|m| !services.openrouter_speech.has_model(m))
+  {
+    return Err("Choose a model from OpenRouter's transcription catalog.".into());
+  }
   apply_settings_patch(&app, patch)
 }
 
@@ -98,6 +109,7 @@ pub fn apply_settings_patch(app: &AppHandle, patch: SettingsPatch) -> Result<Set
 pub struct SttProviderView {
   #[serde(flatten)]
   pub descriptor: ProviderDescriptor,
+  pub remote_model_setting: Option<&'static str>,
   pub configured: bool,
   pub key_source: KeySource,
 }
@@ -117,11 +129,20 @@ pub struct RefineProviderView {
 #[derive(Serialize)]
 pub struct ProvidersOverview {
   pub stt: Vec<SttProviderView>,
+  pub speech_catalog_error: Option<String>,
   pub refine: Vec<RefineProviderView>,
 }
 
 #[tauri::command]
-pub async fn providers_overview(app: AppHandle, services: State<'_, Services>) -> Result<ProvidersOverview, String> {
+pub async fn providers_overview(
+  app: AppHandle,
+  services: State<'_, Services>,
+  refresh_transcription_models: Option<bool>,
+) -> Result<ProvidersOverview, String> {
+  let speech_catalog_error = match refresh_transcription_models {
+    Some(force) => services.openrouter_speech.refresh(&app, force).await.err(),
+    None => None,
+  };
   let settings = settings::load(&app);
   let custom_source = |operation: Operation| {
     if operation
@@ -143,6 +164,7 @@ pub async fn providers_overview(app: AppHandle, services: State<'_, Services>) -
       let descriptor = a.descriptor();
       let key_source = match descriptor.id.as_str() {
         "custom" => custom_source(Operation::Speech),
+        "openrouter" => services.key_source(names::OPENROUTER, "OPENROUTER_API_KEY"),
         "deepgram" => services.key_source(names::DEEPGRAM, "DEEPGRAM_API_KEY"),
         "elevenlabs" => {
           let v = services.pool.view();
@@ -158,6 +180,7 @@ pub async fn providers_overview(app: AppHandle, services: State<'_, Services>) -
       };
       SttProviderView {
         configured: a.configured(),
+        remote_model_setting: a.remote_model_setting(),
         key_source,
         descriptor,
       }
@@ -199,7 +222,11 @@ pub async fn providers_overview(app: AppHandle, services: State<'_, Services>) -
       }
     })
     .collect();
-  Ok(ProvidersOverview { stt, refine })
+  Ok(ProvidersOverview {
+    stt,
+    refine,
+    speech_catalog_error,
+  })
 }
 
 fn secret_name(provider: &str) -> Result<&'static str, String> {

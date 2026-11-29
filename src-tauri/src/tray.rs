@@ -19,7 +19,7 @@ use crate::services::Services;
 use crate::settings::SettingsPatch;
 use crate::{commands, settings};
 
-const TRAY_ID: &str = "main";
+pub(crate) const TRAY_ID: &str = "main";
 const TRAY_ON_DARK: &[u8] = include_bytes!("../icons/tray-light.png");
 const TRAY_ON_LIGHT: &[u8] = include_bytes!("../icons/tray-dark.png");
 const WINDOW_ON_DARK: &[u8] = include_bytes!("../icons/window-light.png");

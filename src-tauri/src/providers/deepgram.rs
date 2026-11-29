@@ -14,13 +14,15 @@ use super::{
 
 pub type KeySource = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
+pub const DEFAULT_MODEL: &str = "nova-3";
+
 pub fn descriptor() -> ProviderDescriptor {
   ProviderDescriptor {
     id: "deepgram".into(),
     name: "Deepgram".into(),
     models: vec![
       ModelInfo {
-        id: "nova-3".into(),
+        id: DEFAULT_MODEL.into(),
         name: "Nova-3".into(),
         languages: languages::DEEPGRAM_NOVA3.iter().map(|s| s.to_string()).collect(),
         keyterms: true,
@@ -32,7 +34,7 @@ pub fn descriptor() -> ProviderDescriptor {
         keyterms: false,
       },
     ],
-    default_model: "nova-3".into(),
+    default_model: DEFAULT_MODEL.into(),
     multi_key: false,
   }
 }

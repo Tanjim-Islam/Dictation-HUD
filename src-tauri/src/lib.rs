@@ -17,6 +17,8 @@ pub mod learning;
 pub mod local_asr;
 pub mod local_llm;
 pub mod logging;
+#[cfg(windows)]
+mod paste_clipboard;
 pub mod prompt;
 pub mod providers;
 pub mod quick_paste;
@@ -240,7 +242,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
         show_main_window(app.handle());
       }
       flowbar::hide(app.handle());
-      tray::build(app, graceful_exit)?;
+      if let Err(error) = tray::build(app, graceful_exit) {
+        tracing::warn!(%error, "notification area unavailable; opening main window");
+        show_main_window(app.handle());
+      }
       hotkey::register_stored(app.handle());
       Ok(())
     })
@@ -250,7 +255,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
         if window.label() == "main" {
           api.prevent_close();
           save_window_size(window.app_handle());
-          let _ = window.hide();
+          if window.app_handle().tray_by_id(tray::TRAY_ID).is_some() {
+            let _ = window.hide();
+          } else {
+            graceful_exit(window.app_handle());
+          }
         }
       }
     })
@@ -313,6 +322,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       history::history_delete,
       history::history_storage,
       history::insights,
+      history::home_stats,
       dictionary::dictionary_list,
       dictionary::dictionary_add,
       dictionary::dictionary_update,

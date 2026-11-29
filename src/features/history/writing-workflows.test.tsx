@@ -1,3 +1,4 @@
+import { DraftEditorProvider } from './DraftEditorProvider';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, type Draft, type HistoryDetail, type ProvidersOverview } from '@/lib/api';
@@ -159,7 +160,7 @@ describe('Draft controls', () => {
       is_draft: true,
     });
     const paste = vi.spyOn(api.drafts, 'paste');
-    render(<DraftCard />);
+    render(<DraftEditorProvider><DraftCard /></DraftEditorProvider>);
     fireEvent.click(await screen.findByText('Pause recording'));
     await waitFor(() => expect(sendIntent).toHaveBeenCalledWith('finish'));
     expect(paste).not.toHaveBeenCalled();
@@ -169,7 +170,7 @@ describe('Draft controls', () => {
       draft = { ...draft, text, revision: 4 };
       return draft;
     });
-    render(<DraftCard />);
+    render(<DraftEditorProvider><DraftCard /></DraftEditorProvider>);
     const field = await screen.findByRole('textbox', { name: 'Draft text' });
     await waitFor(() => expect((field as HTMLTextAreaElement).value).toBe('First part.'));
     fireEvent.change(field, { target: { value: 'Edited draft.' } });
@@ -178,11 +179,23 @@ describe('Draft controls', () => {
     await waitFor(() => expect(edit).toHaveBeenCalledWith('draft', 3, 'Edited draft.'));
     await screen.findByText('Paste draft');
   });
+  it('restores the unsaved text and its revision after leaving History', async () => {
+    const save = vi.spyOn(api.drafts, 'edit').mockResolvedValue(draft);
+    const page = render(<DraftEditorProvider><DraftCard /></DraftEditorProvider>);
+    const field = await screen.findByRole('textbox', { name: 'Draft text' });
+    fireEvent.change(field, { target: { value: 'Unsaved across navigation' } });
+    page.rerender(<DraftEditorProvider><div>Insights</div></DraftEditorProvider>);
+    page.rerender(<DraftEditorProvider><DraftCard /></DraftEditorProvider>);
+    const restored = await screen.findByRole('textbox', { name: 'Draft text' });
+    expect((restored as HTMLTextAreaElement).value).toBe('Unsaved across navigation');
+    fireEvent.click(screen.getByText('Save edits'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith('draft', 3, 'Unsaved across navigation'));
+  });
   it('preserves the edit when another recording changed the draft', async () => {
     vi.spyOn(api.drafts, 'edit').mockRejectedValue(
       new Error('The draft changed. Reload it before saving your edit.')
     );
-    render(<DraftCard />);
+    render(<DraftEditorProvider><DraftCard /></DraftEditorProvider>);
     const field = await screen.findByRole('textbox', { name: 'Draft text' });
     fireEvent.change(field, { target: { value: 'My unsaved work' } });
     fireEvent.click(screen.getByText('Save edits'));

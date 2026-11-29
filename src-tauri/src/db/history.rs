@@ -28,6 +28,7 @@ pub struct HistoryQuery {
   pub filter: Filter,
   /// Cursor: only sessions created before this time (ms).
   pub before: Option<i64>,
+  pub before_id: Option<String>,
   pub limit: Option<i64>,
 }
 
@@ -107,7 +108,7 @@ impl Db {
     let mut sql = format!(
       "SELECT {}, a.state, a.duration_ms, a.bytes, s.recovered_from,
          (SELECT count(*) FROM attempts t WHERE t.session_id = s.id)
-       FROM sessions s LEFT JOIN audio a ON a.session_id = s.id WHERE s.created_at < ?1",
+       FROM sessions s LEFT JOIN audio a ON a.session_id = s.id WHERE (s.created_at < ?1 OR (s.created_at = ?1 AND s.id < ?4))",
       prefixed_session_cols()
     );
     match q.filter {
@@ -130,12 +131,12 @@ impl Db {
     } else {
       sql.push_str(" AND ?3 IS NULL");
     }
-    sql.push_str(" ORDER BY s.created_at DESC LIMIT ?2");
+    sql.push_str(" ORDER BY s.created_at DESC, s.id DESC LIMIT ?2");
     let conn = self.conn();
     let mut stmt = conn.prepare(&sql)?;
     let limit = q.limit.unwrap_or(60).clamp(1, MAX_PAGE);
     let before = q.before.unwrap_or(i64::MAX);
-    let rows = stmt.query_map(params![before, limit, search], |r| {
+    let rows = stmt.query_map(params![before, limit, search, q.before_id], |r| {
       Ok(HistoryItem {
         session: map_session(r)?,
         audio_state: r.get(n)?,
@@ -397,6 +398,31 @@ mod tests {
     assert_eq!(page[0].session.id, "b");
   }
 
+  #[test]
+  fn pagination_returns_every_id_when_timestamps_tie() {
+    let db = Db::open_in_memory().unwrap();
+    for i in 0..62 {
+      session(&db, &format!("tie-{i:02}"), 1000);
+    }
+    let first = db
+      .history(&HistoryQuery {
+        limit: Some(60),
+        ..Default::default()
+      })
+      .unwrap();
+    let last = &first.last().unwrap().session;
+    let rest = db
+      .history(&HistoryQuery {
+        before: Some(last.created_at),
+        before_id: Some(last.id.clone()),
+        limit: Some(60),
+        ..Default::default()
+      })
+      .unwrap();
+    assert_eq!((first.len(), rest.len()), (60, 2));
+    let ids: std::collections::HashSet<_> = first.iter().chain(&rest).map(|item| &item.session.id).collect();
+    assert_eq!(ids.len(), 62);
+  }
   #[test]
   fn retry_adds_attempt_with_lineage_and_keeps_the_old_one() {
     let db = Db::open_in_memory().unwrap();

@@ -60,6 +60,7 @@ fn main() {
     "history_delete",
     "history_storage",
     "insights",
+    "home_stats",
     "dictionary_list",
     "dictionary_add",
     "dictionary_update",

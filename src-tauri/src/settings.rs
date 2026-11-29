@@ -7,7 +7,15 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
 
-pub const SETTINGS_VERSION: u32 = 4;
+pub const SETTINGS_VERSION: u32 = 6;
+const DEFAULT_LANGUAGE: &str = "en";
+
+fn speech_provider(id: &str) -> &str {
+  match id {
+    "deepgram" | "elevenlabs" | "local" | "custom" | "openrouter" => id,
+    _ => "deepgram",
+  }
+}
 pub const DEFAULT_OPENROUTER_MODEL: &str = "dots-studio/dots-3-note-preview:free";
 /// Former default that OpenRouter no longer serves (HTTP 404).
 const DEAD_OPENROUTER_MODELS: &[&str] = &["openai/gpt-oss-20b:free"];
@@ -26,11 +34,14 @@ pub struct Settings {
   // Speech to text
   pub stt_provider: String,
   pub deepgram_model: String,
+  pub openrouter_stt_model: String,
   pub elevenlabs_model: String,
   pub custom_speech: crate::custom::Connection,
   pub custom_refinement: crate::custom::Connection,
   /// App language code (`en`, `bn`, `multi`, ...).
   pub language: String,
+  /// Only inactive providers are stored here. The active provider uses `language`.
+  pub other_stt_languages: BTreeMap<String, String>,
   /// Local speech model (catalog id) when `stt_provider` is `local`.
   pub local_stt_model: String,
   /// Catalog id to a folder the user pointed to ("Use a model on this PC").
@@ -89,15 +100,14 @@ impl Default for Settings {
       smart_paste: true,
       autostart: false,
       stt_provider: "deepgram".into(),
-      deepgram_model: "nova-3".into(),
-      elevenlabs_model: "scribe_v2_realtime".into(),
-      custom_speech: crate::custom::Connection {
-        model: "whisper-1".into(),
-        ..Default::default()
-      },
+      deepgram_model: crate::providers::deepgram::DEFAULT_MODEL.into(),
+      openrouter_stt_model: crate::providers::openrouter::PREFERRED.into(),
+      elevenlabs_model: crate::providers::elevenlabs::DEFAULT_MODEL.into(),
+      custom_speech: Default::default(),
       custom_refinement: Default::default(),
-      language: "en".into(),
-      local_stt_model: crate::local_asr::catalog::DEFAULT_MODEL.into(),
+      language: DEFAULT_LANGUAGE.into(),
+      other_stt_languages: BTreeMap::new(),
+      local_stt_model: String::new(),
       local_model_paths: BTreeMap::new(),
       local_models_dir: None,
       input_device: None,
@@ -126,6 +136,12 @@ impl Settings {
   /// Parses a stored value. Missing fields keep defaults; a mistyped object yields defaults.
   pub fn from_stored(value: serde_json::Value) -> Self {
     let saved_speech = value.get("stt_provider").and_then(|id| id.as_str()).map(str::to_owned);
+    // In v5 the inactive slot belonged to OpenRouter only when another provider was active.
+    let legacy_router_language = value
+      .get("inactive_stt_language")
+      .and_then(|v| v.as_str())
+      .filter(|_| saved_speech.as_deref() != Some("openrouter"))
+      .map(str::to_owned);
     let saved_provider = value
       .get("ai_provider")
       .map(|id| id.as_str().unwrap_or_default().to_owned());
@@ -143,6 +159,9 @@ impl Settings {
       }
       defaults
     });
+    if let Some(language) = legacy_router_language {
+      s.other_stt_languages.entry("openrouter".into()).or_insert(language);
+    }
     s.sanitize();
     s
   }
@@ -155,14 +174,11 @@ impl Settings {
     }
     self.ollama_model = self.ollama_model.trim().to_string();
     self.lmstudio_model = self.lmstudio_model.trim().to_string();
-    if !matches!(
-      self.stt_provider.as_str(),
-      "deepgram" | "elevenlabs" | "local" | "custom"
-    ) {
+    if speech_provider(&self.stt_provider) != self.stt_provider {
       self.stt_provider = "deepgram".into();
     }
     if crate::local_asr::catalog::get(&self.local_stt_model).is_none() {
-      self.local_stt_model = crate::local_asr::catalog::DEFAULT_MODEL.into();
+      self.local_stt_model.clear();
     }
     self
       .local_model_paths
@@ -175,9 +191,21 @@ impl Settings {
     if self.openrouter_model.trim().is_empty() || DEAD_OPENROUTER_MODELS.contains(&self.openrouter_model.as_str()) {
       self.openrouter_model = DEFAULT_OPENROUTER_MODEL.into();
     }
-    if self.language.trim().is_empty() {
-      self.language = "en".into();
+    if self.openrouter_stt_model.trim().is_empty() {
+      self.openrouter_stt_model = crate::providers::openrouter::PREFERRED.into();
     }
+    if self.deepgram_model.trim().is_empty() {
+      self.deepgram_model = crate::providers::deepgram::DEFAULT_MODEL.into();
+    }
+    if self.elevenlabs_model.trim().is_empty() {
+      self.elevenlabs_model = crate::providers::elevenlabs::DEFAULT_MODEL.into();
+    }
+    if self.language.trim().is_empty() {
+      self.language = DEFAULT_LANGUAGE.into();
+    }
+    self
+      .other_stt_languages
+      .retain(|id, language| id != &self.stt_provider && speech_provider(id) == id && !language.trim().is_empty());
     if self.input_device.as_deref().is_some_and(|d| d.is_empty()) {
       self.input_device = None;
     }
@@ -201,6 +229,7 @@ impl Settings {
     match self.stt_provider.as_str() {
       "elevenlabs" => &self.elevenlabs_model,
       "custom" => &self.custom_speech.model,
+      "openrouter" => &self.openrouter_stt_model,
       "local" => &self.local_stt_model,
       _ => &self.deepgram_model,
     }
@@ -228,6 +257,7 @@ pub struct SettingsPatch {
   pub smart_paste: Option<bool>,
   pub stt_provider: Option<String>,
   pub deepgram_model: Option<String>,
+  pub openrouter_stt_model: Option<String>,
   pub elevenlabs_model: Option<String>,
   pub language: Option<String>,
   pub local_stt_model: Option<String>,
@@ -268,6 +298,7 @@ impl SettingsPatch {
       smart_paste,
       stt_provider,
       deepgram_model,
+      openrouter_stt_model,
       elevenlabs_model,
       language,
       local_stt_model,
@@ -314,13 +345,24 @@ impl SettingsPatch {
       coding_awareness
     );
     if let Some(v) = self.stt_provider {
-      s.stt_provider = v.to_lowercase();
+      let provider = v.to_lowercase();
+      let provider = speech_provider(&provider);
+      if provider != s.stt_provider {
+        let next = s
+          .other_stt_languages
+          .remove(provider)
+          .unwrap_or_else(|| DEFAULT_LANGUAGE.into());
+        let previous = std::mem::replace(&mut s.language, next);
+        s.other_stt_languages.insert(s.stt_provider.clone(), previous);
+        s.stt_provider = provider.into();
+      }
     }
     if let Some(v) = self.ai_provider {
       s.ai_provider = v.to_lowercase();
     }
     set!(
       deepgram_model,
+      openrouter_stt_model,
       elevenlabs_model,
       language,
       local_stt_model,
@@ -401,6 +443,114 @@ pub fn save(app: &AppHandle, settings: &Settings) -> Result<(), String> {
 mod tests {
   use super::*;
   use std::collections::HashMap;
+
+  fn select_speech(s: &mut Settings, provider: &str) {
+    SettingsPatch {
+      stt_provider: Some(provider.into()),
+      ..Default::default()
+    }
+    .apply(s);
+  }
+
+  #[test]
+  fn speech_providers_restore_their_own_model_and_language_after_reload() {
+    let mut s = Settings::default();
+    let choices = [
+      ("deepgram", "nova-3", "nova-2", "de"),
+      ("openrouter", "elevenlabs/scribe-v2", "openai/whisper-1", "multi"),
+      ("elevenlabs", "scribe_v2_realtime", "scribe_v2_realtime", "bn"),
+      ("local", "", "whisper-turbo", "fr"),
+      ("custom", "", "my/transcriber", "es"),
+    ];
+    for (id, initial, selected, language) in choices {
+      select_speech(&mut s, id);
+      assert_eq!((s.stt_model(), s.language.as_str()), (initial, "en"), "{id}");
+      let mut patch = SettingsPatch {
+        language: Some(language.into()),
+        ..Default::default()
+      };
+      match id {
+        "deepgram" => patch.deepgram_model = Some(selected.into()),
+        "openrouter" => patch.openrouter_stt_model = Some(selected.into()),
+        "local" => patch.local_stt_model = Some(selected.into()),
+        "custom" => {
+          patch.custom_speech = Some(crate::custom::Connection {
+            base_url: "http://localhost:8822/v1".into(),
+            model: selected.into(),
+          })
+        }
+        _ => (),
+      }
+      patch.apply(&mut s);
+    }
+    for (id, _, selected, language) in choices.into_iter().rev() {
+      s = Settings::from_stored(serde_json::to_value(s).unwrap());
+      select_speech(&mut s, id);
+      assert_eq!((s.stt_model(), s.language.as_str()), (selected, language), "{id}");
+    }
+    SettingsPatch {
+      stt_provider: Some("openrouter".into()),
+      language: Some("bn".into()),
+      ..Default::default()
+    }
+    .apply(&mut s);
+    select_speech(&mut s, "openrouter");
+    assert_eq!(s.language, "bn");
+    select_speech(&mut s, "deepgram");
+    assert_eq!(s.language, "de");
+  }
+
+  #[test]
+  fn upgrading_keeps_saved_models_and_attributes_the_old_language_to_the_active_provider() {
+    for model in ["openai/whisper-large-v3-turbo", "openai/whisper-1", "unlisted/saved"] {
+      let legacy = serde_json::json!({"version":4, "stt_provider":"openrouter","openrouter_stt_model":model,
+        "language":"bn","openrouter_model":"chat/choice","local_stt_model":"parakeet-v3",
+        "custom_speech":{"base_url":"http://localhost:8822/v1","model":"whisper-1"}});
+      let (mut s, changed) = migrate(|key| (key == "settings").then(|| legacy.clone()));
+      assert!(changed);
+      assert_eq!(
+        (s.stt_model(), s.language.as_str(), s.refine_model()),
+        (model, "bn", "chat/choice")
+      );
+      for (provider, saved_model) in [
+        ("local", "parakeet-v3"),
+        ("custom", "whisper-1"),
+        ("deepgram", "nova-3"),
+      ] {
+        select_speech(&mut s, provider);
+        assert_eq!((s.stt_model(), s.language.as_str()), (saved_model, "en"));
+      }
+      select_speech(&mut s, "openrouter");
+      assert_eq!((s.stt_model(), s.language.as_str()), (model, "bn"));
+      let persisted = serde_json::to_value(&s).unwrap();
+      let (again, changed) = migrate(|key| (key == "settings").then(|| persisted.clone()));
+      assert!(!changed);
+      assert_eq!(again, s);
+    }
+    let mut s =
+      Settings::from_stored(serde_json::json!({"version":5, "language":"bn","inactive_stt_language":"multi"}));
+    select_speech(&mut s, "openrouter");
+    assert_eq!(s.language, "multi");
+    select_speech(&mut s, "deepgram");
+    assert_eq!(s.language, "bn");
+  }
+
+  #[test]
+  fn openrouter_speech_and_refinement_selections_are_independent() {
+    let mut settings =
+      Settings::from_stored(serde_json::json!({"ai_provider":"openrouter","openrouter_model":"chat/choice"}));
+    assert_eq!(settings.stt_provider, "deepgram");
+    SettingsPatch {
+      stt_provider: Some("OpenRouter".into()),
+      openrouter_stt_model: Some("speech/choice".into()),
+      ..Default::default()
+    }
+    .apply(&mut settings);
+    let saved = Settings::from_stored(serde_json::to_value(&settings).unwrap());
+    assert_eq!(saved.stt_provider, "openrouter");
+    assert_eq!(saved.stt_model(), "speech/choice");
+    assert_eq!(saved.refine_model(), "chat/choice");
+  }
 
   fn store(pairs: &[(&str, serde_json::Value)]) -> HashMap<String, serde_json::Value> {
     pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
@@ -605,7 +755,7 @@ mod tests {
     assert_eq!(s.local_model_paths.len(), 1);
     assert_eq!(s.local_model_paths["whisper-tiny"], "D:\\models\\sv");
     let s = Settings::from_stored(serde_json::json!({ "local_stt_model": "gone" }));
-    assert_eq!(s.local_stt_model, "parakeet-v3");
+    assert!(s.local_stt_model.is_empty());
     assert_eq!(s.local_models_dir, None);
     let mut s = Settings::from_stored(serde_json::json!({ "local_models_dir": r" D:\Models " }));
     assert_eq!(s.local_models_dir.as_deref(), Some(r"D:\Models"));

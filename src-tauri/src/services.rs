@@ -29,6 +29,7 @@ const POOL_POLL_IDLE: Duration = Duration::from_secs(300);
 pub struct Services {
   pub secrets: Arc<dyn SecretStore>,
   pub registry: Registry,
+  pub openrouter_speech: Arc<crate::providers::openrouter::OpenRouterSpeech>,
   pub pool: Arc<ElevenLabsPool>,
   pool_watch: Arc<(AtomicBool, Notify)>,
   /// The app's own local speech model store (the default folder).
@@ -170,6 +171,23 @@ impl Services {
       dg_secrets.get(names::DEEPGRAM).or_else(|| dev_env("DEEPGRAM_API_KEY"))
     }))));
     registry.register(Arc::new(ElevenLabs::new(pool.clone())));
+    let or_secrets = secrets.clone();
+    let openrouter_speech = Arc::new(crate::providers::openrouter::OpenRouterSpeech::new(
+      app,
+      Arc::new(move || {
+        or_secrets
+          .get(names::OPENROUTER)
+          .or_else(|| dev_env("OPENROUTER_API_KEY"))
+      }),
+    ));
+    registry.register(openrouter_speech.clone());
+    if crate::settings::load(app).stt_provider == "openrouter" {
+      let app = app.clone();
+      let provider = openrouter_speech.clone();
+      tauri::async_runtime::spawn(async move {
+        let _ = provider.refresh(&app, false).await;
+      });
+    }
     let settings_app = app.clone();
     let custom_secrets = secrets.clone();
     registry.register_factory("custom".into(), move || {
@@ -215,6 +233,7 @@ impl Services {
     let services = Self {
       secrets,
       registry,
+      openrouter_speech,
       pool,
       pool_watch: Arc::new((AtomicBool::new(false), Notify::new())),
       models,

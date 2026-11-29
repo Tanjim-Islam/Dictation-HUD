@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_store::StoreExt;
 
@@ -218,6 +218,9 @@ fn set_binding(app: &AppHandle, action: ShortcutAction, combo: &str) -> Result<(
   }
   bindings.retain(|b| b.0 != action);
   bindings.push((action, shortcut, combo.into()));
+  if action == ShortcutAction::Dictate {
+    let _ = app.emit("shortcut://dictate", combo);
+  }
   Ok(())
 }
 

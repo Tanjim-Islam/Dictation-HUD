@@ -98,10 +98,10 @@ export const HistoryRow = memo(function HistoryRow({ item, onOpen }: { item: His
 
   return (
     <div
-      className={cn('group relative grid grid-cols-[88px_1fr_auto] items-start gap-x-4 px-4 py-[18px] transition-colors hover:bg-surface/70 focus-within:bg-surface/70', playing && 'bg-surface/70')}
+      className={cn('group relative grid grid-cols-[88px_minmax(0,1fr)_auto] max-[520px]:grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 px-4 py-[18px] transition-colors hover:bg-surface/70 focus-within:bg-surface/70', playing && 'bg-surface/70')}
     >
       <div className="pt-px text-[13px] leading-[22px] text-ink-muted">{timeLabel(item.created_at)}</div>
-      <div className="min-w-0">
+      <div className="min-w-0 max-[520px]:col-span-2 max-[520px]:row-start-2">
         <button
           type="button"
           onClick={() => onOpen(item.id)}
@@ -122,7 +122,7 @@ export const HistoryRow = memo(function HistoryRow({ item, onOpen }: { item: His
           )}
         </AnimatePresence>
       </div>
-      <div className={cn('flex h-[22px] w-[88px] items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=open]]:opacity-100', (busy || playing) && 'opacity-100')}>
+      <div className={cn('max-[520px]:col-start-2 max-[520px]:row-start-1 flex h-[22px] w-[88px] items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=open]]:opacity-100', (busy || playing) && 'opacity-100')}>
         {busy ? (
           <span className="flex size-7 items-center justify-center" aria-label="Working">
             <Spinner className="size-[15px]" />

@@ -1,3 +1,4 @@
+import { navigateChoice } from '@/lib/choice-navigation';
 import * as React from 'react';
 import { motion } from 'motion/react';
 import { Search, X } from 'lucide-react';
@@ -7,7 +8,7 @@ import { cn } from '@/lib/utils';
 /** Page title with actions on the right (Wispr-style list pages). */
 export function PageHeader({ title, actions }: { title: string; actions?: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-4">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       <h1 className="flex-1 text-[26px] font-semibold tracking-[-0.01em]">{title}</h1>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
     </div>
@@ -34,14 +35,16 @@ export function UnderlineTabs<T extends string>({
   leading?: React.ReactNode;
 }) {
   return (
-    <div className="mt-8 flex items-center border-b border-border">
+    <div className="mt-8 flex flex-wrap items-center gap-x-2 border-b border-border">
       {tabs.length === 0 && <div className="flex-1 pb-2.5 text-[14px] text-ink-muted">{leading}</div>}
-      <div role="tablist" aria-label={label} className={cn('flex items-center gap-6', tabs.length > 0 ? 'flex-1' : 'hidden')}>
+      <div role="tablist" aria-label={label} className={cn('flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 md:gap-x-6', tabs.length > 0 ? 'flex-1' : 'hidden')}>
         {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
             role="tab"
+            tabIndex={value === t.id ? 0 : -1}
+            onKeyDown={navigateChoice}
             aria-selected={value === t.id}
             onClick={() => onChange(t.id)}
             className={cn('relative pb-2.5 text-[15px] font-medium transition-colors', value === t.id ? 'text-ink' : 'text-ink-muted hover:text-ink')}
@@ -52,7 +55,7 @@ export function UnderlineTabs<T extends string>({
           </button>
         ))}
       </div>
-      <div className="flex items-center gap-1 pb-1.5">{trailing}</div>
+      <div className="ml-auto flex max-w-full items-center gap-1 pb-1.5">{trailing}</div>
     </div>
   );
 }
@@ -61,13 +64,17 @@ export function UnderlineTabs<T extends string>({
 export function SearchToggle({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
   const [open, setOpen] = React.useState(value !== '');
   const input = React.useRef<HTMLInputElement>(null);
+  const trigger = React.useRef<HTMLButtonElement>(null);
+  const restoreFocus = React.useRef(false);
   React.useEffect(() => {
     if (open) input.current?.focus();
+    else if (restoreFocus.current) { trigger.current?.focus(); restoreFocus.current = false; }
   }, [open]);
   if (!open) {
     return (
       <button
         type="button"
+        ref={trigger}
         aria-label={placeholder}
         title="Search"
         onClick={() => setOpen(true)}
@@ -78,7 +85,7 @@ export function SearchToggle({ value, onChange, placeholder }: { value: string; 
     );
   }
   return (
-    <label className="flex h-8 w-[220px] items-center rounded-full bg-surface px-3 focus-within:bg-surface-strong">
+    <label className="flex h-8 w-[220px] max-w-full min-w-0 items-center rounded-full bg-surface px-3 focus-within:bg-surface-strong">
       <Search className="size-[15px] shrink-0 text-ink-muted" strokeWidth={1.8} />
       <input
         ref={input}
@@ -88,6 +95,7 @@ export function SearchToggle({ value, onChange, placeholder }: { value: string; 
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
+            restoreFocus.current = true;
             onChange('');
             setOpen(false);
           }

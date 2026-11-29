@@ -27,6 +27,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     let previous: Settings | null = null;
     setSettings((s) => {
       previous = s;
+      // Rust restores the provider's language in the same write. Show the pair together.
+      if (patch.stt_provider !== undefined && patch.stt_provider !== s?.stt_provider) return s;
       return s ? ({ ...s, ...patch, input_device: patch.input_device === undefined ? s.input_device : patch.input_device || null } as Settings) : s;
     });
     try {

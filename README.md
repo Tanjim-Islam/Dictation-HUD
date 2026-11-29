@@ -66,7 +66,7 @@ Text is pasted only into the window you started in. If you switched apps or tabs
 <td valign="top">
 
 ### ⚡ Fast, accurate speech to text
-Choose Deepgram (Nova-3, 70+ languages including Bengali), ElevenLabs (Scribe v2 Realtime), an installed local model, or **Custom** for an OpenAI-compatible transcription service. ElevenLabs can pool several keys and switch keys mid-recording.
+Choose Deepgram (Nova-3, 70+ languages including Bengali), ElevenLabs (Scribe v2 Realtime), OpenRouter, an installed local model, or **Custom** for an OpenAI-compatible transcription service. OpenRouter lists models from its transcription catalog and sends the recording when you finish. ElevenLabs can pool several keys and switch keys mid-recording.
 
 </td>
 <td valign="top">
@@ -169,7 +169,7 @@ flowchart LR
 ## Install
 
 1. Download the latest installer from [**Releases**](https://github.com/Tanjim-Islam/Dictation-HUD/releases/latest).
-2. Open **Settings → Speech to text** and choose your speech service. For an OpenAI-compatible service, choose **Custom**, enter its API URL and model ID, and save. Add a bearer API key if your server requires one. **Settings → AI refinement → Custom** has its own URL, model, and key.
+2. Open **Settings → Speech to text** and choose your speech service. Each provider remembers its own model and language. All start in English. Deepgram starts with Nova-3, ElevenLabs with Scribe v2 Realtime, and OpenRouter with ElevenLabs Scribe v2. For Local or Custom, choose your own model. For **OpenRouter**, enter your OpenRouter API key. Speech and AI refinement share the key and have separate model selections. For an OpenAI-compatible service, choose **Custom**, enter its API URL and model ID, and save. Add a bearer API key if your server requires one. **Settings → AI refinement → Custom** has its own URL, model, and key.
 3. Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>H</kbd> in any app and start talking.
 
 Updates are signed and install from inside the app when a new version is out.
