@@ -37,7 +37,7 @@ function Meta({ label, children }: { label: string; children: React.ReactNode })
   return (
     <div className="min-w-0">
       <div className="text-xs text-ink-muted">{label}</div>
-      <div className="mt-0.5 truncate text-[14px] text-ink">{children}</div>
+      <div className="mt-0.5 [overflow-wrap:anywhere] text-[14px] text-ink">{children}</div>
     </div>
   );
 }
@@ -122,7 +122,7 @@ export function HistoryDetailDialog({ id, openCorrection, onCorrectionChange, re
   return (
     <Dialog open={id !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent
-        className="flex max-h-[min(720px,calc(100vh-80px))] w-[min(680px,calc(100vw-80px))] flex-col p-0"
+        className="flex max-h-[min(720px,calc(100dvh-24px))] w-[min(680px,calc(100vw-24px))] flex-col p-0 [@media(max-height:520px)]:block"
         onCloseAutoFocus={(event) => {
           if (returnFocus.current?.isConnected) {
             event.preventDefault();
@@ -137,14 +137,14 @@ export function HistoryDetailDialog({ id, openCorrection, onCorrectionChange, re
           </div>
         ) : (
           <>
-            <div className="border-b border-border px-7 pb-5 pt-6">
-              <DialogTitle className="flex items-center gap-2.5 pr-10 text-[17px]">
+            <div className="border-b border-border px-4 pb-4 pt-5 sm:px-7">
+              <DialogTitle className="flex flex-wrap items-center gap-2.5 pr-10 text-[17px]">
                 {fullDate(d.created_at)}
                 {tag && <Badge tone={tag.tone}>{tag.label}</Badge>}
                 {busy && <Spinner className="size-[15px]" />}
               </DialogTitle>
               <DialogDescription className="sr-only">Transcript details</DialogDescription>
-              <div className="mt-4 grid grid-cols-4 gap-4">
+              <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
                 <Meta label="App">{d.target_app ?? 'Unknown'}</Meta>
                 <Meta label="Length">{d.duration_ms ? clock(d.duration_ms) : '–'}</Meta>
                 <Meta label="Words">{d.word_count ?? 0}</Meta>
@@ -155,7 +155,7 @@ export function HistoryDetailDialog({ id, openCorrection, onCorrectionChange, re
                 </Meta>
               </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-7 pb-6">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 sm:px-7 [@media(max-height:520px)]:overflow-visible">
               {text ? (
                 <TextBlock title="Transcript" text={text} />
               ) : (
@@ -261,7 +261,7 @@ export function HistoryDetailDialog({ id, openCorrection, onCorrectionChange, re
                 </section>
               )}
             </div>
-            <div className="flex items-center justify-end gap-2 border-t border-border px-7 py-4">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-4 sm:px-7">
               {(d.formatted_text || d.raw_text) && (
                 <Button variant="ghost" onClick={copyBeforeAi}>
                   Copy before AI

@@ -6,7 +6,7 @@
 //! closed, or input would be blocked, the text stays on the clipboard and the reason is
 //! reported. After a successful paste the previous clipboard text is restored.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::AppHandle;
@@ -186,7 +186,7 @@ pub fn deliver(
   tab_at_start: Option<TabPos>,
   auto_paste: bool,
 ) -> Delivered {
-  deliver_with_options(app, text, target, tab_at_start, auto_paste, false)
+  deliver_with_options(app, text, target, tab_at_start, None, auto_paste, false)
 }
 
 pub fn deliver_with_options(
@@ -194,14 +194,17 @@ pub fn deliver_with_options(
   text: &str,
   target: Option<&Target>,
   tab_at_start: Option<TabPos>,
+  field_at_start: Option<&[i32]>,
   auto_paste: bool,
   smart: bool,
 ) -> Delivered {
-  let previous = app.clipboard().read_text().ok();
-  if !write_clipboard(app, text) {
-    tracing::error!("clipboard write failed");
-    return Delivered::Failed;
-  }
+  let copy = |reason| {
+    if write_clipboard(app, text) {
+      Delivered::Copied(reason)
+    } else {
+      Delivered::Failed
+    }
+  };
   let validation = target.map(target::validate);
   let fg = target.map(target::foreground_relative_to);
   if let Err(reason) = decide(auto_paste, target, validation, fg) {
@@ -210,20 +213,20 @@ pub fn deliver_with_options(
     if reason == CopyReason::SwitchedApp {
       std::thread::sleep(Duration::from_millis(200));
       if target.map(target::validate) == Some(Validation::Closed) {
-        return Delivered::Copied(CopyReason::TargetClosed);
+        return copy(CopyReason::TargetClosed);
       }
     }
-    return Delivered::Copied(reason);
+    return copy(reason);
   }
   let t = target.expect("decide checked");
   if !keys::wait_modifiers_released(Duration::from_millis(1500)) {
-    return Delivered::Copied(CopyReason::ModifiersHeld);
+    return copy(CopyReason::ModifiersHeld);
   }
   // Bring the target back (if a neutral window was in front) and restore the focused control.
   // This also cancels a menu/access-key mode the shortcut's modifier release may have opened.
-  if !target::activate(t) {
+  if target::foreground_relative_to(t) != Foreground::Target && !target::activate(t) {
     // The window may have been closing when it was first validated.
-    return Delivered::Copied(match target::validate(t) {
+    return copy(match target::validate(t) {
       Validation::Closed => CopyReason::TargetClosed,
       Validation::Replaced => CopyReason::TargetChanged,
       Validation::Valid => CopyReason::FocusFailed,
@@ -231,10 +234,10 @@ pub fn deliver_with_options(
   }
   // Last checks right before the keystroke: still the same window in front, same tab.
   if target::foreground_relative_to(t) != Foreground::Target {
-    return Delivered::Copied(CopyReason::FocusFailed);
+    return copy(CopyReason::FocusFailed);
   }
   if tab_at_start.is_some() && target::tab_changed(tab_at_start.as_ref(), target::selected_tab(t.hwnd).as_ref()) {
-    return Delivered::Copied(CopyReason::TabChanged);
+    return copy(CopyReason::TabChanged);
   }
   let context = if smart && !crate::textproc::Target::from_process(&t.process).is_code() {
     target::cursor_context()
@@ -260,46 +263,51 @@ pub fn deliver_with_options(
     .unwrap_or_else(|| text.into());
   // UI Automation can be slow. Revalidate after the read, before touching the clipboard again.
   if target::validate(t) != Validation::Valid || target::foreground_relative_to(t) != Foreground::Target {
-    return Delivered::Copied(CopyReason::SwitchedApp);
+    return copy(CopyReason::SwitchedApp);
   }
   if tab_at_start.is_some() && target::tab_changed(tab_at_start.as_ref(), target::selected_tab(t.hwnd).as_ref()) {
-    return Delivered::Copied(CopyReason::TabChanged);
+    return copy(CopyReason::TabChanged);
   }
   if context
     .as_ref()
     .is_some_and(|c| !target::cursor_field_matches(&c.focus_id))
   {
-    return Delivered::Copied(CopyReason::FocusChanged);
+    return copy(CopyReason::FocusChanged);
   }
-  if insertion != text && !write_clipboard(app, &insertion) {
+  // Field identity is checked even when smart formatting is disabled. Recheck after
+  // the clipboard operation because delayed rendering can call into another process.
+  let same_field = || field_at_start.is_none_or(|id| !id.is_empty() && target::cursor_field_matches(id));
+  if !same_field() {
+    tracing::debug!(
+      known = field_at_start.is_some_and(|id| !id.is_empty()),
+      "start field could not be verified"
+    );
+    return copy(CopyReason::FocusChanged);
+  }
+  #[cfg(windows)]
+  let Some((owner, sequence)) = crate::paste_clipboard::publish(app, &insertion) else {
+    return Delivered::Failed;
+  };
+  #[cfg(not(windows))]
+  if !write_clipboard(app, &insertion) {
     return Delivered::Failed;
   }
-  std::thread::sleep(Duration::from_millis(40));
-  if target::foreground_relative_to(t) != Foreground::Target {
-    let _ = write_clipboard(app, text);
-    return Delivered::Copied(CopyReason::SwitchedApp);
-  }
-  if !keys::send_paste() {
-    return Delivered::Copied(CopyReason::KeystrokeFailed);
-  }
-  restore_clipboard_later(app.clone(), insertion, previous);
-  Delivered::Pasted
-}
-
-/// Puts the previous clipboard text back once the target had time to read the paste, unless
-/// something else changed the clipboard in the meantime.
-fn restore_clipboard_later(app: AppHandle, ours: String, previous: Option<String>) {
-  let Some(previous) = previous.filter(|p| !p.is_empty() && *p != ours) else {
-    return;
+  let reason = if target::foreground_relative_to(t) != Foreground::Target {
+    Some(CopyReason::SwitchedApp)
+  } else if !same_field() {
+    Some(CopyReason::FocusChanged)
+  } else if target::foreground_relative_to(t) != Foreground::Target {
+    Some(CopyReason::SwitchedApp)
+  } else if !keys::send_paste() {
+    Some(CopyReason::KeystrokeFailed)
+  } else {
+    None
   };
-  std::thread::spawn(move || {
-    let started = Instant::now();
-    std::thread::sleep(Duration::from_millis(900));
-    if app.clipboard().read_text().ok().as_deref() == Some(ours.as_str()) {
-      let _ = write_clipboard(&app, &previous);
-      tracing::debug!(ms = started.elapsed().as_millis() as u64, "clipboard restored");
-    }
-  });
+  // A copy fallback publishes a fresh generation, invalidating temporary restoration.
+  let outcome = reason.map_or(Delivered::Pasted, copy);
+  #[cfg(windows)]
+  crate::paste_clipboard::restore_later(owner, sequence);
+  outcome
 }
 
 #[cfg(test)]

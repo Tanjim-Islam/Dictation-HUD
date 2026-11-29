@@ -49,8 +49,12 @@ pub(super) fn append(conn: &Connection, session: &str, text: &str) -> rusqlite::
     )
     .optional()?;
   if let Some(id) = draft {
-    let length: i64 = conn.query_row("SELECT length(text) FROM drafts WHERE id = ?1", [&id], |r| r.get(0))?;
-    if length as usize + text.chars().count() + 2 > MAX_DRAFT_CHARS {
+    let prefix: i64 = conn.query_row(
+      "SELECT CASE WHEN trim(text) = '' THEN 0 ELSE length(text) + 2 END FROM drafts WHERE id = ?1",
+      [&id],
+      |r| r.get(0),
+    )?;
+    if prefix as usize + text.chars().count() > MAX_DRAFT_CHARS {
       return Err(rusqlite::Error::InvalidQuery);
     }
     conn.execute(
@@ -98,6 +102,35 @@ impl Db {
     tx.commit()?;
     Ok(is_draft)
   }
+  /// Retry the original destination and clear the failure in the same transaction.
+  pub fn recover_draft_delivery(&self, session: &str, text: &str) -> Result<bool, String> {
+    let conn = self.conn();
+    let tx = conn.unchecked_transaction().map_err(db_error)?;
+    let attached: bool = tx
+      .query_row(
+        "SELECT EXISTS(SELECT 1 FROM draft_parts WHERE session_id = ?1)",
+        [session],
+        |r| r.get(0),
+      )
+      .map_err(db_error)?;
+    if !attached {
+      return Ok(false);
+    }
+    append(&tx, session, text).map_err(|e| match e {
+      rusqlite::Error::InvalidQuery => {
+        "The draft is full. Shorten it and try Recover again. Your transcript is saved in History.".to_owned()
+      }
+      other => db_error(other),
+    })?;
+    tx.execute(
+      "UPDATE sessions SET delivery_status='draft', delivery_reason=NULL WHERE id=?1 AND delivery_status='failed'",
+      [session],
+    )
+    .map_err(db_error)?;
+    tx.commit().map_err(db_error)?;
+    Ok(true)
+  }
+
   pub fn drafts(&self) -> rusqlite::Result<Vec<Draft>> {
     let conn = self.conn();
     let mut q = conn.prepare(&format!("{SELECT} ORDER BY created_at DESC, rowid DESC"))?;

@@ -18,7 +18,7 @@
   --border: 238 235 227;
   --border-strong: 226 222 211;
   --ink: 26 26 26;
-  --ink-muted: 108 107 106;
+  --ink-muted: 104 103 102;
   --ink-faint: 120 118 114;
   --track: 197 192 179;
   --accent: 26 92 92;
@@ -101,6 +101,18 @@
   button {
     @apply select-none;
   }
+}
+
+.settings-content {
+  container-type: inline-size;
+}
+@container (max-width: 440px) {
+  .setting-row-layout {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.625rem;
+  }
+  .setting-row-layout > * { max-width: 100%; }
 }
 
 /* Thin, quiet scrollbars. */

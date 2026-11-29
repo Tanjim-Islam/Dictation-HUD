@@ -147,7 +147,48 @@ pub fn aggregate(rows: &[Row], now: i64, tz_offset_min: i64, fixes: i64, snippet
   ins
 }
 
+#[derive(Debug, Default, Serialize)]
+pub struct HomeStats {
+  pub total_words: i64,
+  pub current_streak: i64,
+  pub words_per_minute: Option<f64>,
+}
+
 impl Db {
+  /// Return one aggregate per active day. Home doesn't need individual sessions or app names.
+  pub fn home_stats(&self, now: i64, offset: i64) -> rusqlite::Result<HomeStats> {
+    let conn = self.conn();
+    let mut stmt = conn.prepare(
+      "WITH activity AS (
+        SELECT created_at - ?1 AS local_ms, word_count, duration_ms
+        FROM sessions WHERE status='completed' AND word_count > 0
+      ) SELECT CASE WHEN local_ms >= 0 THEN local_ms / ?2 ELSE -1 - ((-1 - local_ms) / ?2) END AS day,
+          SUM(word_count), SUM(CASE WHEN duration_ms >= ?3 THEN word_count ELSE 0 END),
+          SUM(CASE WHEN duration_ms >= ?3 THEN duration_ms ELSE 0 END)
+        FROM activity GROUP BY day ORDER BY day",
+    )?;
+    let mut rows = stmt.query(rusqlite::params![offset * 60_000, DAY_MS, MIN_WPM_MS])?;
+    let mut stats = HomeStats::default();
+    let mut previous = None;
+    let (mut run, mut words, mut ms) = (0, 0i64, 0i64);
+    while let Some(row) = rows.next()? {
+      let day: i64 = row.get(0)?;
+      stats.total_words += row.get::<_, i64>(1)?;
+      words += row.get::<_, i64>(2)?;
+      ms += row.get::<_, i64>(3)?;
+      run = if previous == Some(day - 1) { run + 1 } else { 1 };
+      previous = Some(day);
+    }
+    let today = local_day(now, offset);
+    if previous == Some(today) || previous == Some(today - 1) {
+      stats.current_streak = run;
+    }
+    if ms > 0 {
+      stats.words_per_minute = Some(words as f64 / (ms as f64 / 60_000.0));
+    }
+    Ok(stats)
+  }
+
   pub fn insight_rows(&self) -> rusqlite::Result<Vec<Row>> {
     let conn = self.conn();
     let mut stmt = conn.prepare(
@@ -183,6 +224,42 @@ mod tests {
 
   // 2026-10-18 12:00 UTC.
   const NOW: i64 = 1_792_324_800_000;
+
+  #[test]
+  fn compact_summary_matches_full_history_across_midnight_and_short_sessions() {
+    let db = Db::open_in_memory().unwrap();
+    for offset in [-360, 0, 480] {
+      for ms in [-DAY_MS, 0, DAY_MS] {
+        let check = || {
+          let summary = db.home_stats(ms, offset).unwrap();
+          let full = aggregate(&db.insight_rows().unwrap(), ms, offset, 0, 0);
+          assert_eq!(summary.total_words, full.total_words);
+          assert_eq!(summary.current_streak, full.current_streak);
+          assert_eq!(summary.words_per_minute, full.words_per_minute);
+        };
+        check();
+        for (i, (created, duration, words, status)) in [
+          (-DAY_MS - 1, Some(3000), 9, "completed"),
+          (-1, None, 2, "completed"),
+          (0, Some(2999), 10, "completed"),
+          (1, Some(4000), 10, "failed"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+          db.conn()
+            .execute(
+              "INSERT OR REPLACE INTO sessions
+            (id,created_at,trigger,status,provider,model,language,duration_ms,word_count)
+            VALUES (?1,?2,'test',?3,'mock','mock','en',?4,?5)",
+              rusqlite::params![i.to_string(), created, status, duration, words],
+            )
+            .unwrap();
+        }
+        check();
+      }
+    }
+  }
 
   fn row(days_ago: i64, words: i64, ms: i64, app: &str) -> Row {
     Row {

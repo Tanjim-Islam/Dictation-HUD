@@ -31,14 +31,14 @@ export function Row({
 }) {
   return (
     <div className={cn('py-4', className)}>
-      <div className="flex min-h-9 items-center gap-6">
+      <div className="setting-row-layout flex min-h-9 items-center gap-6">
         <div className="min-w-0 flex-1">
           <label htmlFor={htmlFor} className="block text-[15px] font-medium leading-5 text-ink">
             {title}
           </label>
           {description && <div className="mt-1 text-[14px] leading-5 text-ink-muted">{description}</div>}
         </div>
-        {control && <div className="flex shrink-0 items-center gap-2">{control}</div>}
+        {control && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{control}</div>}
       </div>
       {children && <div className="mt-3">{children}</div>}
     </div>

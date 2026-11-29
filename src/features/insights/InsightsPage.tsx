@@ -79,9 +79,9 @@ function AppUsage({ data }: { data: Insights }) {
           {rows.map((a) => {
             const pct = Math.round((a.words / total) * 100);
             return (
-              <li key={a.app} className="grid grid-cols-[minmax(0,1fr)_minmax(0,140px)] items-center gap-3" title={`${a.app}: ${nf.format(a.words)} words in ${a.sessions} dictations`}>
+              <li key={a.app} className="grid grid-cols-[minmax(0,1fr)_minmax(0,140px)] max-[520px]:grid-cols-2 items-center gap-3" title={`${a.app}: ${nf.format(a.words)} words in ${a.sessions} dictations`}>
                 <div className="h-7 overflow-hidden rounded-[4px] bg-track/25">
-                  <div className="flex h-full min-w-9 items-center justify-end rounded-[4px] bg-accent px-2 text-xs font-medium tabular-nums text-white" style={{ width: `${Math.max(pct, 6)}%` }}>
+                  <div className="flex h-full min-w-9 items-center justify-end rounded-[4px] bg-accent px-2 text-xs font-medium tabular-nums text-white dark:text-panel" style={{ width: `${Math.max(pct, 6)}%` }}>
                     {pct}%
                   </div>
                 </div>
@@ -114,7 +114,7 @@ function Streak({ data }: { data: Insights }) {
         </h2>
         <span className="text-xs font-medium uppercase tracking-[0.08em] text-ink-muted">Longest streak | {data.longest_streak} days</span>
       </div>
-      <div className="mt-4 overflow-x-auto">
+      <div role="region" aria-label="Daily dictation activity" tabIndex={0} className="mt-4 overflow-x-auto">
         <div className="inline-grid gap-[3px]" style={{ gridTemplateColumns: `28px repeat(${grid.length}, 13px)` }}>
           <div />
           {grid.map((_, i) => (
@@ -184,7 +184,7 @@ export function InsightsPage() {
     <div className="mx-auto max-w-[1040px]">
       <PageHeader title="Insights" />
       <p className="mt-1 text-[13px] text-ink-muted">Calculated on this computer from your History. Nothing is uploaded.</p>
-      <div className="mt-7 grid grid-cols-[1fr_1fr_1.6fr] gap-4">
+      <div className="mt-7 grid grid-cols-1 lg:grid-cols-[1fr_1fr_1.6fr] gap-4">
         <Card>
           <div className="text-[30px] font-semibold tabular-nums leading-9">{data.words_per_minute ? Math.round(data.words_per_minute) : '–'}</div>
           <Label hint={`Words divided by speaking time, compared with typing at ${TYPING_WPM} words per minute.`}>Words per minute</Label>
@@ -225,7 +225,7 @@ export function InsightsPage() {
           </div>
         </Card>
       </div>
-      <div className="mt-4 grid grid-cols-2 gap-4">
+      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
         <AppUsage data={data} />
         <Streak data={data} />
       </div>

@@ -1,6 +1,7 @@
+import { navigateChoice } from '@/lib/choice-navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, Search, X } from 'lucide-react';
-import { api, errorMessage, onHistoryChange, type HistoryFilter, type HistoryItem, type Insights } from '@/lib/api';
+import { api, errorMessage, onDictationShortcut, onHistoryChange, type HistoryFilter, type HistoryItem, type HomeStats as HomeStatsData } from '@/lib/api';
 import { Keycaps } from '@/features/settings/ShortcutField';
 import { Spinner } from '@/components/ui/misc';
 import { cn } from '@/lib/utils';
@@ -39,11 +40,11 @@ const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFra
 /** Total words, speed, and day streak (as on Wispr Flow's home), from the same local metrics
  * as Insights. Opens Insights on click. */
 function HomeStats({ today, onOpen }: { today: number; onOpen?: () => void }) {
-  const [data, setData] = useState<Insights | null>(null);
+  const [data, setData] = useState<HomeStatsData | null>(null);
   useEffect(() => {
     const load = () =>
       api
-        .insights(new Date().getTimezoneOffset())
+        .homeStats(new Date().getTimezoneOffset())
         .then(setData)
         .catch(() => {});
     load();
@@ -56,16 +57,17 @@ function HomeStats({ today, onOpen }: { today: number; onOpen?: () => void }) {
   const words = data?.total_words ?? 0;
   const stats = [
     { value: words < 100_000 ? words.toLocaleString('en-US') : compact.format(words), label: 'total words' },
-    { value: data?.words_per_minute ? String(Math.ceil(data.words_per_minute)) : '0', label: 'wpm' },
+    { value: data?.words_per_minute ? String(Math.round(data.words_per_minute)) : '0', label: 'wpm' },
     { value: String(data?.current_streak ?? 0), label: 'day streak' },
   ];
   return (
     <button
       type="button"
       onClick={onOpen}
-      aria-label="Open insights"
+      title="Open insights"
       className="flex shrink-0 flex-col justify-center gap-4 whitespace-nowrap rounded-2xl bg-surface py-5 pl-6 pr-8 text-left transition-colors hover:bg-surface-strong"
     >
+      <span className="sr-only">Open insights</span>
       {stats.map(({ value, label }) => (
         <div key={label} className="flex items-baseline gap-2">
           <span className="font-display text-[28px] leading-7 tracking-[-0.04em] tabular-nums text-ink">{data ? value : '–'}</span>
@@ -79,10 +81,14 @@ function HomeStats({ today, onOpen }: { today: number; onOpen?: () => void }) {
 function DictateCard() {
   const [hotkey, setHotkey] = useState('');
   useEffect(() => {
-    api.getHotkey().then(setHotkey).catch(() => {});
+    let current = true;
+    let changed = false;
+    const un = onDictationShortcut((combo) => { changed = true; if (current) setHotkey(combo); });
+    void un.then(() => api.getHotkey()).then((combo) => { if (current && !changed) setHotkey(combo); }).catch(() => {});
+    return () => { current = false; void un.then((off) => off()); };
   }, []);
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-5 rounded-2xl bg-surface p-6">
+    <div className="flex min-w-0 flex-1 items-center gap-5 rounded-2xl bg-surface p-6 max-[420px]:flex-col max-[420px]:items-start max-[420px]:gap-3 max-[420px]:p-4">
       <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-ink text-panel">
         <AudioLines className="size-6" strokeWidth={2} />
       </div>
@@ -109,13 +115,15 @@ function Toolbar({
 }) {
   const input = useRef<HTMLInputElement>(null);
   return (
-    <div className="mt-9 flex items-center gap-3">
-      <div className="flex items-center gap-1" role="radiogroup" aria-label="Filter history">
+    <div className="mt-9 flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="Filter history">
         {FILTERS.map((f) => (
           <button
             key={f.id}
             type="button"
             role="radio"
+            tabIndex={filter === f.id ? 0 : -1}
+            onKeyDown={navigateChoice}
             aria-checked={filter === f.id}
             onClick={() => onFilter(f.id)}
             className={cn(
@@ -128,7 +136,7 @@ function Toolbar({
         ))}
       </div>
       <div className="flex-1" />
-      <label className="relative flex h-8 w-[240px] items-center rounded-full bg-surface px-3 transition-colors focus-within:bg-surface-strong">
+      <label className="relative flex h-8 w-[240px] max-w-full items-center rounded-full bg-surface px-3 transition-colors focus-within:bg-surface-strong">
         <Search className="size-[15px] shrink-0 text-ink-muted" strokeWidth={1.8} />
         <input
           ref={input}
@@ -183,47 +191,73 @@ export function HistoryPage({ onOpenInsights }: { onOpenInsights?: () => void })
   const query = useDebounced(search.trim(), 180);
   const count = useRef(PAGE);
   const sentinel = useRef<HTMLDivElement>(null);
-  const loadingMore = useRef(false);
+  const generation = useRef(0);
+  const pending = useRef(false);
+  const [loadError, setLoadError] = useState('');
   const today = useToday();
 
   const reload = useCallback(async () => {
+    const request = ++generation.current;
+    pending.current = true;
+    setLoadError('');
+    const wanted = Math.max(PAGE, count.current);
+    const rows: HistoryItem[] = [];
     try {
-      const limit = Math.max(PAGE, count.current);
-      const rows = await api.history.list({ search: query || undefined, filter, limit });
+      let moreAvailable = true;
+      while (rows.length < wanted && moreAvailable) {
+        const limit = Math.min(180, wanted - rows.length);
+        const last = rows[rows.length - 1];
+        const page = await api.history.list({ search: query || undefined, filter, limit, before: last?.created_at, before_id: last?.id });
+        if (generation.current !== request) return;
+        rows.push(...page);
+        moreAvailable = page.length === limit;
+      }
+      count.current = rows.length;
       setItems(rows);
-      setMore(rows.length >= limit);
+      setMore(moreAvailable);
     } catch (e) {
-      console.warn('history load failed', errorMessage(e));
+      if (generation.current === request) setLoadError(errorMessage(e));
     } finally {
-      setLoading(false);
+      if (generation.current === request) {
+        pending.current = false;
+        setLoading(false);
+      }
     }
   }, [query, filter]);
 
+  const invalidate = useCallback(() => { generation.current += 1; }, []);
   useEffect(() => {
+    let active = true;
     count.current = PAGE;
+    setItems([]);
+    setMore(false);
     setLoading(true);
     void reload();
-  }, [reload]);
-
-  useEffect(() => {
-    const un = onHistoryChange(() => void reload());
+    const un = onHistoryChange(() => { if (active) void reload(); });
     return () => {
-      un.then((f) => f());
+      active = false;
+      invalidate();
+      void un.then((f) => f());
     };
-  }, [reload]);
+  }, [reload, invalidate]);
 
   const loadMore = useCallback(async () => {
-    if (loadingMore.current || !more || items.length === 0) return;
-    loadingMore.current = true;
+    const last = items[items.length - 1];
+    if (pending.current || loadError || !more || !last) return;
+    const request = generation.current;
+    pending.current = true;
     try {
-      const rows = await api.history.list({ search: query || undefined, filter, before: items[items.length - 1].created_at, limit: PAGE });
+      const rows = await api.history.list({ search: query || undefined, filter, before: last.created_at, before_id: last.id, limit: PAGE });
+      if (generation.current !== request) return;
       setItems((prev) => [...prev, ...rows]);
       count.current = items.length + rows.length;
-      setMore(rows.length >= PAGE);
+      setMore(rows.length === PAGE);
+    } catch (e) {
+      if (generation.current === request) setLoadError(errorMessage(e));
     } finally {
-      loadingMore.current = false;
+      if (generation.current === request) pending.current = false;
     }
-  }, [more, items, query, filter]);
+  }, [more, items, query, filter, loadError]);
 
   useEffect(() => {
     const el = sentinel.current;
@@ -255,18 +289,23 @@ export function HistoryPage({ onOpenInsights }: { onOpenInsights?: () => void })
       <HistoryActionsProvider onDeleted={onDeleted} onCompare={openDetail}>
         <div className="mx-auto max-w-[768px]">
           <h1 className="text-2xl font-semibold tracking-[-0.01em]">{greeting()}</h1>
-          <div className="mt-7 flex gap-4">
+          <div className="mt-7 flex flex-col gap-4 md:flex-row">
             <DictateCard />
             <HomeStats today={today} onOpen={onOpenInsights} />
           </div>
           <DraftCard />
           <Toolbar filter={filter} onFilter={setFilter} search={search} onSearch={setSearch} />
+          {loadError && <div role="alert" className="mt-6 rounded-xl border border-border p-4">
+            <p className="text-sm font-medium">Could not load history</p>
+            <p className="mt-1 break-words text-sm text-ink-muted">{loadError}</p>
+            <button className="mt-2 text-sm font-semibold underline" onClick={() => void reload()}>Retry</button>
+          </div>}
           {loading ? (
             <div className="flex justify-center py-16">
               <Spinner />
             </div>
           ) : groups.length === 0 ? (
-            <EmptyState filtered={filter !== 'all' || query !== ''} />
+            !loadError && <EmptyState filtered={filter !== 'all' || query !== ''} />
           ) : (
             groups.map((g) => (
               <section key={g.key} className="mt-7" aria-label={g.label}>
@@ -280,7 +319,7 @@ export function HistoryPage({ onOpenInsights }: { onOpenInsights?: () => void })
             ))
           )}
           <div ref={sentinel} className="h-px" />
-          {more && !loading && (
+          {more && !loading && !loadError && (
             <div className="flex justify-center py-6">
               <Spinner />
             </div>

@@ -13,6 +13,7 @@ export type Settings = {
   autostart: boolean;
   stt_provider: string;
   deepgram_model: string;
+  openrouter_stt_model: string;
   elevenlabs_model: string;
   custom_speech: CustomConnection;
   custom_refinement: CustomConnection;
@@ -47,6 +48,7 @@ export type SettingsPatch = Partial<Omit<Settings, 'version' | 'autostart' | 'in
 export type ModelInfo = { id: string; name: string; languages: string[]; keyterms: boolean };
 
 export type SttProvider = {
+  remote_model_setting?: 'openrouter_stt_model' | null;
   id: string;
   name: string;
   models: ModelInfo[];
@@ -113,7 +115,7 @@ export type SttDownloadEvent = {
   error: string | null;
 };
 
-export type ProvidersOverview = { stt: SttProvider[]; refine: RefineProvider[] };
+export type ProvidersOverview = { stt: SttProvider[]; refine: RefineProvider[]; speech_catalog_error?: string | null };
 
 export type Theme = 'light' | 'dark' | 'system';
 
@@ -188,6 +190,7 @@ export type HistoryQuery = {
   search?: string;
   filter?: HistoryFilter;
   before?: number;
+  before_id?: string;
   limit?: number;
 };
 
@@ -262,6 +265,8 @@ export type Snippet = {
 export type SnippetInput = { trigger: string; expansion: string };
 export type ImportResult = { added: number; skipped: number };
 
+export type HomeStats = Pick<Insights, 'total_words' | 'words_per_minute' | 'current_streak'>;
+
 export type Insights = {
   total_words: number;
   sessions: number;
@@ -316,7 +321,7 @@ export const api = {
   },
   getSettings: () => invoke<Settings>('get_settings'),
   updateSettings: (patch: SettingsPatch) => invoke<Settings>('update_settings', { patch }),
-  providersOverview: () => invoke<ProvidersOverview>('providers_overview'),
+  providersOverview: (refreshTranscriptionModels?: boolean) => invoke<ProvidersOverview>('providers_overview', { refreshTranscriptionModels }),
   saveCustomConnection: (operation: CustomOperation, baseUrl: string, model: string, key: string | null) =>
     invoke<Settings>('save_custom_connection', { operation, baseUrl, model, key }),
   setProviderKey: (provider: string, secret: string) =>
@@ -370,6 +375,7 @@ export const api = {
     remove: (id: string, audioOnly: boolean) => invoke<void>('history_delete', { id, audioOnly }),
     storage: () => invoke<StorageView>('history_storage'),
   },
+  homeStats: (tzOffsetMinutes: number) => invoke<HomeStats>('home_stats', { tzOffsetMinutes }),
   insights: (tzOffsetMinutes: number) => invoke<Insights>('insights', { tzOffsetMinutes }),
   dictionary: {
     list: () => invoke<Term[]>('dictionary_list'),
@@ -394,6 +400,15 @@ export const api = {
 export function onPoolChange(cb: (v: PoolView) => void): Promise<UnlistenFn> {
   if (!('__TAURI_INTERNALS__' in window)) return Promise.resolve(() => {});
   return listen<PoolView>('elevenlabs://pool', (e) => cb(e.payload));
+}
+
+export function onDictationShortcut(cb: (combo: string) => void): Promise<UnlistenFn> {
+  if (!('__TAURI_INTERNALS__' in window)) {
+    const handler = (e: Event) => cb((e as CustomEvent<string>).detail);
+    window.addEventListener('shortcut://dictate', handler);
+    return Promise.resolve(() => window.removeEventListener('shortcut://dictate', handler));
+  }
+  return listen<string>('shortcut://dictate', (e) => cb(e.payload));
 }
 
 export function onHistoryChange(cb: () => void): Promise<UnlistenFn> {

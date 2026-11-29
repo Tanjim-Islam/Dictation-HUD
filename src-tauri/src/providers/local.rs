@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{AudioMsg, ModelInfo, ProviderDescriptor, ProviderError, StreamCtx, SttAdapter, SttEvent};
-use crate::local_asr::catalog::{self, CATALOG, DEFAULT_MODEL};
+use crate::local_asr::catalog::{self, CATALOG};
 use crate::local_asr::client::{Helper, HelperError, LoadSpec};
 
 pub trait ModelLocator: Send + Sync {
@@ -63,7 +63,7 @@ impl SttAdapter for LocalAdapter {
           keyterms: false,
         })
         .collect(),
-      default_model: DEFAULT_MODEL.into(),
+      default_model: String::new(),
       multi_key: false,
     }
   }

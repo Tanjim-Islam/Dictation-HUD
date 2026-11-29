@@ -33,7 +33,7 @@ export function LocalModelSelect({ models, value, onChange }: { models: LocalStt
       }}
     >
       <SelectTrigger className="w-[200px]" aria-label="Speech model">
-        <SelectValue />
+        <SelectValue placeholder="Choose a model" />
       </SelectTrigger>
       <SelectContent>
         {sortSttModels(models).map((m) => (

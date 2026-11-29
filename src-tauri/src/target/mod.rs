@@ -12,7 +12,9 @@ mod windows;
 
 pub use focus::{tab_changed, FocusSnapshot, TabPos};
 #[cfg(windows)]
-pub use uia::{cursor_context, cursor_field_matches, focus_snapshot, focused_text, selected_tab, text_before_caret};
+pub use uia::{
+  cursor_context, cursor_field_matches, focus_identity, focus_snapshot, focused_text, selected_tab, text_before_caret,
+};
 
 use serde::Serialize;
 
@@ -122,6 +124,9 @@ mod stubs {
   }
   pub fn start_foreground_tracker() {}
   pub fn window_center(_: isize) -> Option<(i32, i32)> {
+    None
+  }
+  pub fn focus_identity() -> Option<FocusSnapshot> {
     None
   }
   pub fn focus_snapshot(_: isize) -> Option<FocusSnapshot> {

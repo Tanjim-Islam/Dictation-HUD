@@ -158,49 +158,100 @@ impl Db {
       .optional()
   }
 
+  pub fn import_terms(
+    &self,
+    entries: impl Iterator<Item = (String, Option<String>)>,
+  ) -> rusqlite::Result<(usize, usize)> {
+    let conn = self.conn();
+    let tx = conn.unchecked_transaction()?;
+    let mut keys = tx
+      .prepare("SELECT phrase, heard FROM dictionary")?
+      .query_map([], |row| {
+        Ok((
+          row.get::<_, String>(0)?.to_lowercase(),
+          row.get::<_, Option<String>>(1)?.map(|v| v.to_lowercase()),
+        ))
+      })?
+      .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
+    let (mut added, mut skipped) = (0, 0);
+    {
+      let mut insert = tx.prepare("INSERT INTO dictionary (phrase, heard, source, status, created_at, updated_at) VALUES (?1,?2,'import','active',?3,?3)")?;
+      for (phrase, heard) in entries {
+        let Ok(phrase) = clean_phrase(&phrase, "Enter a word or phrase.") else {
+          skipped += 1;
+          continue;
+        };
+        let Ok(heard) = clean_heard(heard.as_deref(), &phrase) else {
+          skipped += 1;
+          continue;
+        };
+        if keys.insert((phrase.to_lowercase(), heard.as_deref().map(str::to_lowercase))) {
+          insert.execute(params![phrase, heard, now_ms()])?;
+          added += 1;
+        } else {
+          skipped += 1;
+        }
+      }
+    }
+    tx.commit()?;
+    Ok((added, skipped))
+  }
+
   /// Unicode-aware duplicate check (SQLite's lower() only folds ASCII).
-  fn term_exists(&self, phrase: &str, heard: Option<&str>, except: Option<i64>) -> rusqlite::Result<bool> {
+  fn term_exists(
+    conn: &rusqlite::Connection,
+    phrase: &str,
+    heard: Option<&str>,
+    except: Option<i64>,
+  ) -> rusqlite::Result<bool> {
     let key = (phrase.to_lowercase(), heard.map(str::to_lowercase));
-    Ok(
-      self
-        .terms()?
-        .iter()
-        .any(|t| Some(t.id) != except && (t.phrase.to_lowercase(), t.heard.as_deref().map(str::to_lowercase)) == key),
-    )
+    let mut stmt = conn.prepare("SELECT phrase, heard FROM dictionary WHERE ?1 IS NULL OR id != ?1")?;
+    let mut rows = stmt.query([except])?;
+    while let Some(row) = rows.next()? {
+      if (
+        row.get::<_, String>(0)?.to_lowercase(),
+        row.get::<_, Option<String>>(1)?.map(|v| v.to_lowercase()),
+      ) == key
+      {
+        return Ok(true);
+      }
+    }
+    Ok(false)
   }
 
   pub fn add_term(&self, phrase: &str, heard: Option<&str>, source: &str, status: &str) -> Result<Term, LexError> {
     let phrase = clean_phrase(phrase, "Enter a word or phrase.")?;
     let heard = clean_heard(heard, &phrase)?;
-    if self.term_exists(&phrase, heard.as_deref(), None)? {
+    let conn = self.conn();
+    let tx = conn.unchecked_transaction()?;
+    if Self::term_exists(&tx, &phrase, heard.as_deref(), None)? {
       return Err(LexError::Duplicate);
     }
-    let now = now_ms();
-    let id = {
-      let conn = self.conn();
-      conn.execute(
-        "INSERT INTO dictionary (phrase, heard, source, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-        params![phrase, heard, source, status, now],
-      )?;
-      conn.last_insert_rowid()
-    };
-    self.term(id)?.ok_or(LexError::NotFound)
+    let term = tx.query_row(
+      &format!("INSERT INTO dictionary (phrase, heard, source, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5) RETURNING {TERM_COLS}"),
+      params![phrase, heard, source, status, now_ms()], map_term)?;
+    tx.commit()?;
+    Ok(term)
   }
 
   pub fn update_term(&self, id: i64, phrase: &str, heard: Option<&str>) -> Result<Term, LexError> {
     let phrase = clean_phrase(phrase, "Enter a word or phrase.")?;
     let heard = clean_heard(heard, &phrase)?;
-    if self.term_exists(&phrase, heard.as_deref(), Some(id))? {
+    let conn = self.conn();
+    let tx = conn.unchecked_transaction()?;
+    if Self::term_exists(&tx, &phrase, heard.as_deref(), Some(id))? {
       return Err(LexError::Duplicate);
     }
-    let n = self.conn().execute(
-      "UPDATE dictionary SET phrase = ?2, heard = ?3, updated_at = ?4 WHERE id = ?1",
-      params![id, phrase, heard, now_ms()],
-    )?;
-    if n == 0 {
-      return Err(LexError::NotFound);
-    }
-    self.term(id)?.ok_or(LexError::NotFound)
+    let term = tx
+      .query_row(
+        &format!("UPDATE dictionary SET phrase = ?2, heard = ?3, updated_at = ?4 WHERE id = ?1 RETURNING {TERM_COLS}"),
+        params![id, phrase, heard, now_ms()],
+        map_term,
+      )
+      .optional()?
+      .ok_or(LexError::NotFound)?;
+    tx.commit()?;
+    Ok(term)
   }
 
   pub fn set_term_status(&self, id: i64, status: &str) -> Result<(), LexError> {
