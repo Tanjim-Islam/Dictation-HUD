@@ -1604,8 +1604,8 @@ mod tests {
     p.set_multi(true);
     {
       let mut data = p.data.lock().unwrap();
-      for i in 0..2 {
-        data.keys[i].last_ok_ms = Some(1);
+      for key in data.keys.iter_mut().take(2) {
+        key.last_ok_ms = Some(1);
       }
       data.keys[0].last_used_ms = Some(20);
       data.keys[1].last_used_ms = Some(10);
