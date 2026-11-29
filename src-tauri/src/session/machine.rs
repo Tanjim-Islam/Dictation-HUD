@@ -100,6 +100,7 @@ pub enum EngineEvent {
   Finalized,
   /// The provider switched to another key and is replaying audio; not an error.
   Reconnecting,
+  BatchProcessing,
   Connected,
   Failed(EngineError),
 }
@@ -212,8 +213,8 @@ pub struct Machine {
   state: State,
   transcript: Aggregator,
   reconnecting: bool,
-  /// The provider reconnected at some point in this session, so finishing may need longer.
-  recovered: bool,
+  /// Full-recording transcription and stream recovery share the extended finish deadline.
+  extended_finalize: bool,
   shutdown_pending: bool,
   new_id: Box<dyn FnMut() -> SessionId + Send>,
 }
@@ -230,7 +231,7 @@ impl Machine {
       state: State::Idle,
       transcript: Aggregator::default(),
       reconnecting: false,
-      recovered: false,
+      extended_finalize: false,
       shutdown_pending: false,
       new_id,
     }
@@ -280,7 +281,7 @@ impl Machine {
         let id = (self.new_id)();
         self.transcript = Aggregator::default();
         self.reconnecting = false;
-        self.recovered = false;
+        self.extended_finalize = false;
         self.state = State::Active {
           id,
           phase: Phase::Preparing,
@@ -385,13 +386,14 @@ impl Machine {
         EngineEvent::Ready => {}
         EngineEvent::Reconnecting => {
           self.reconnecting = true;
-          self.recovered = true;
+          self.extended_finalize = true;
           fx.push(Effect::Publish);
         }
         EngineEvent::Connected => {
           self.reconnecting = false;
           fx.push(Effect::Publish);
         }
+        EngineEvent::BatchProcessing => self.extended_finalize = true,
         EngineEvent::Finalized => {
           if self.phase() == Phase::Finalizing {
             self.finish_capture(&mut fx, id);
@@ -408,8 +410,8 @@ impl Machine {
           phase: Phase::Finalizing,
         },
         Input::Timeout(t, TimerKind::Finalize),
-      ) if t == id && self.recovered => {
-        // Audio is being replayed to another key: wait once more, up to the hard limit.
+      ) if t == id && self.extended_finalize => {
+        // Allow a batch request or a recovering stream to finish, up to the hard limit.
         fx.push(Effect::StartTimer(id, TimerKind::FinalizeRecovery));
       }
       (
@@ -747,6 +749,20 @@ mod tests {
       has(&fx, &Effect::Process(id(1), "first part the rest".into())),
       "{fx:?}"
     );
+  }
+
+  #[test]
+  fn batch_transcription_gets_the_extended_deadline_without_a_reconnect_notice() {
+    let mut m = machine();
+    m.step(Input::Start(Trigger::Tray));
+    m.step(Input::Finish(Trigger::Tray));
+    m.step(Input::Engine(id(1), EngineEvent::BatchProcessing));
+    assert!(!m.snapshot().reconnecting);
+    let fx = m.step(Input::Timeout(id(1), TimerKind::Finalize));
+    assert!(has(&fx, &Effect::StartTimer(id(1), TimerKind::FinalizeRecovery)));
+    m.step(Input::Engine(id(1), EngineEvent::Final("all words".into())));
+    let fx = m.step(Input::Engine(id(1), EngineEvent::Finalized));
+    assert!(has(&fx, &Effect::Process(id(1), "all words".into())));
   }
 
   #[test]

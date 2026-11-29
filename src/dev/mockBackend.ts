@@ -33,13 +33,15 @@ const nova3 = [
   'it',
 ];
 const settings: Settings = {
-  version: 3,
+  version: 4,
   auto_paste: true,
   smart_paste: true,
   autostart: false,
   stt_provider: 'elevenlabs',
   deepgram_model: 'nova-3',
   elevenlabs_model: 'scribe_v2_realtime',
+  custom_speech: { base_url: '', model: 'whisper-1' },
+  custom_refinement: { base_url: '', model: '' },
   language: 'en',
   local_stt_model: 'parakeet-v3',
   local_model_paths: {},
@@ -53,7 +55,6 @@ const settings: Settings = {
   ai_refine: true,
   ai_provider: 'openrouter',
   openrouter_model: 'dots-studio/dots-3-note-preview:free',
-  megallm_model: 'gpt-4o-mini',
   ollama_model: '',
   lmstudio_model: 'google/gemma-3-12b',
   audio_retention_days: 14,
@@ -127,6 +128,9 @@ function recompute() {
   pool.configured = pool.keys.length > 0;
 }
 
+// The preview only tracks the presence of a key, never its value.
+const customKeys = new Set<string>();
+const customScope = (operation: string, base: string) => operation + ':' + base.replace(/\/+$/, '');
 const overview = (): ProvidersOverview => ({
   stt: [
     {
@@ -203,6 +207,9 @@ const overview = (): ProvidersOverview => ({
       configured: pool.configured,
       key_source: pool.configured ? 'saved' : 'none',
     },
+    { id: 'custom', name: 'Custom', default_model: settings.custom_speech.model, multi_key: false,
+      models: [{ id: settings.custom_speech.model, name: settings.custom_speech.model, languages: nova3, keyterms: false }],
+      configured: !!settings.custom_speech.base_url, key_source: customKeys.has(customScope('speech', settings.custom_speech.base_url)) ? 'saved' : 'none' },
   ],
   refine: [
     {
@@ -210,14 +217,6 @@ const overview = (): ProvidersOverview => ({
       name: 'OpenRouter',
       configured: true,
       key_source: 'saved',
-      local: false,
-      installed: true,
-    },
-    {
-      id: 'megallm',
-      name: 'MegaLLM',
-      configured: false,
-      key_source: 'none',
       local: false,
       installed: true,
     },
@@ -237,6 +236,8 @@ const overview = (): ProvidersOverview => ({
       local: true,
       installed: true,
     },
+    { id: 'custom', name: 'Custom', local: false, installed: true, configured: !!settings.custom_refinement.base_url,
+      key_source: customKeys.has(customScope('refinement', settings.custom_refinement.base_url)) ? 'saved' : 'none' },
   ],
 });
 
@@ -560,9 +561,30 @@ export function installMockBackend() {
       }
       case 'get_settings':
         return delay(settings) as Promise<T>;
-      case 'update_settings':
-        Object.assign(settings, args.patch);
+      case 'save_custom_connection': {
+        const op = args.operation;
+        if (op !== 'speech' && op !== 'refinement') throw new Error('Unknown operation.');
+        const model = String(args.model).trim();
+        const base_url = String(args.baseUrl).trim();
+        const url = new URL(base_url);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || !model)
+          throw new Error('Enter an HTTP or HTTPS URL without credentials, a query string, or a fragment, and a model ID.');
+        const scope = customScope(op, base_url);
+        if (args.key === '') customKeys.delete(scope);
+        else if (args.key) customKeys.add(scope);
+        settings[`custom_${op}`] = { base_url, model };
+        return delay({ ...settings }) as Promise<T>;
+      }
+      case 'update_settings': {
+        const patch = args.patch as Record<string, unknown>;
+        const knownFields = Object.entries(patch).filter(([key]) => Object.prototype.hasOwnProperty.call(settings, key));
+        Object.assign(settings, Object.fromEntries(knownFields));
+        if (!overview().refine.some((p) => p.id === settings.ai_provider)) {
+          settings.ai_provider = 'openrouter';
+          settings.ai_refine = false;
+        }
         return delay(settings) as Promise<T>;
+      }
       case 'providers_overview':
         return delay(overview()) as Promise<T>;
       case 'elevenlabs_pool_view':
@@ -637,6 +659,7 @@ export function installMockBackend() {
       case 'get_hotkey':
         return delay('Ctrl+Shift+Alt+H') as Promise<T>;
       case 'list_refine_models':
+        if (!overview().refine.some((p) => p.id === args.provider)) throw new Error('Unknown refinement provider');
         return delay(
           [
             'dots-studio/dots-3-note-preview:free',
@@ -774,8 +797,13 @@ export function installMockBackend() {
       case 'local_llm_pull':
       case 'local_llm_cancel_pull':
         return delay(undefined) as Promise<T>;
+      case 'set_provider_key':
+      case 'clear_provider_key':
       case 'test_provider':
-        return delay({ ok: true, message: 'Key works' }, 500) as Promise<T>;
+        if (cmd === 'test_provider' && (args.provider === 'custom_speech' || args.provider === 'custom_refinement'))
+          return delay({ ok: true, message: 'Simulated connection works in browser preview.' }) as Promise<T>;
+        if (!['deepgram', 'elevenlabs', 'openrouter'].includes(String(args.provider))) throw new Error('Unknown provider');
+        return cmd === 'test_provider' ? delay({ ok: true, message: 'Key works' }, 500) as Promise<T> : delay(undefined as T);
       case 'history_list':
         return delay(listHistory(args.query as HistoryQuery)) as Promise<T>;
       case 'history_detail': {

@@ -27,9 +27,9 @@ import { errorMessage } from '@/lib/api';
 
 const PROVIDERS: Record<string, string> = {
   deepgram: 'Deepgram',
+  custom: 'Custom',
   elevenlabs: 'ElevenLabs',
   openrouter: 'OpenRouter',
-  megallm: 'MegaLLM',
 };
 const providerName = (id: string) => PROVIDERS[id] ?? id;
 

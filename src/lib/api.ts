@@ -3,6 +3,8 @@ import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 export type KeySource = 'saved' | 'dev_env' | 'none';
+export type CustomOperation = 'speech' | 'refinement';
+export type CustomConnection = { base_url: string; model: string };
 
 export type Settings = {
   version: number;
@@ -12,6 +14,8 @@ export type Settings = {
   stt_provider: string;
   deepgram_model: string;
   elevenlabs_model: string;
+  custom_speech: CustomConnection;
+  custom_refinement: CustomConnection;
   language: string;
   local_stt_model: string;
   local_model_paths: Record<string, string>;
@@ -25,7 +29,6 @@ export type Settings = {
   ai_refine: boolean;
   ai_provider: string;
   openrouter_model: string;
-  megallm_model: string;
   ollama_model: string;
   lmstudio_model: string;
   /** Days to keep recordings; 0 keeps them forever. */
@@ -37,7 +40,7 @@ export type Settings = {
   coding_awareness: boolean;
 };
 
-export type SettingsPatch = Partial<Omit<Settings, 'version' | 'autostart' | 'input_device'>> & {
+export type SettingsPatch = Partial<Omit<Settings, 'version' | 'autostart' | 'input_device' | 'custom_speech' | 'custom_refinement'>> & {
   input_device?: string;
 };
 
@@ -314,6 +317,8 @@ export const api = {
   getSettings: () => invoke<Settings>('get_settings'),
   updateSettings: (patch: SettingsPatch) => invoke<Settings>('update_settings', { patch }),
   providersOverview: () => invoke<ProvidersOverview>('providers_overview'),
+  saveCustomConnection: (operation: CustomOperation, baseUrl: string, model: string, key: string | null) =>
+    invoke<Settings>('save_custom_connection', { operation, baseUrl, model, key }),
   setProviderKey: (provider: string, secret: string) =>
     invoke<void>('set_provider_key', { provider, secret }),
   clearProviderKey: (provider: string) => invoke<void>('clear_provider_key', { provider }),

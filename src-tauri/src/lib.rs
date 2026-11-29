@@ -3,6 +3,7 @@ pub mod audio;
 pub mod commands;
 pub mod credentials;
 pub mod cues;
+pub mod custom;
 pub mod db;
 pub mod delivery;
 pub mod dictionary;
@@ -271,6 +272,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       get_autostart,
       commands::get_settings,
       commands::update_settings,
+      commands::save_custom_connection,
       commands::providers_overview,
       commands::set_provider_key,
       commands::clear_provider_key,

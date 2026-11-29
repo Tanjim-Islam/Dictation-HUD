@@ -4,7 +4,7 @@ import { providerHint, sortLocalModels, stateRow } from './local-llm';
 describe('local refinement helpers', () => {
   it('hints only when something is missing', () => {
     expect(providerHint({ id: 'openrouter', name: 'OpenRouter', configured: true, key_source: 'saved', local: false, installed: true })).toBeUndefined();
-    expect(providerHint({ id: 'megallm', name: 'MegaLLM', configured: false, key_source: 'none', local: false, installed: true })).toBe('No key');
+    expect(providerHint({ id: 'openrouter', name: 'OpenRouter', configured: false, key_source: 'none', local: false, installed: true })).toBe('No key');
     expect(providerHint({ id: 'ollama', name: 'Ollama', configured: false, key_source: 'none', local: true, installed: false })).toBe('Not installed');
     expect(providerHint({ id: 'lmstudio', name: 'LM Studio', configured: true, key_source: 'none', local: true, installed: true })).toBeUndefined();
   });

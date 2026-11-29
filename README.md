@@ -66,13 +66,13 @@ Text is pasted only into the window you started in. If you switched apps or tabs
 <td valign="top">
 
 ### ⚡ Fast, accurate speech to text
-Deepgram (Nova-3, 70+ languages including Bengali) or ElevenLabs (Scribe v2 Realtime). Pool many ElevenLabs keys: credits add up, working keys go first, and if a key is refused mid-sentence the app switches keys without losing a word.
+Choose Deepgram (Nova-3, 70+ languages including Bengali), ElevenLabs (Scribe v2 Realtime), an installed local model, or **Custom** for an OpenAI-compatible transcription service. ElevenLabs can pool several keys and switch keys mid-recording.
 
 </td>
 <td valign="top">
 
 ### ✨ AI refinement
-Optional cleanup of punctuation, grammar and filler words with an OpenRouter or MegaLLM model. If the model is slow or fails, the formatted transcript is used, so nothing is lost.
+Optional cleanup with OpenRouter, Ollama, LM Studio, or a custom chat endpoint. Dictated questions and commands stay in the speaker’s voice. If a model answers, adds commentary, or changes wording beyond the supported edits, Dictation HUD uses the formatted transcript.
 
 </td>
 </tr>
@@ -148,14 +148,14 @@ Quick paste, one-step History corrections, retry comparisons, multi-recording dr
 ```mermaid
 flowchart LR
     A[Press the shortcut] --> B[Microphone opens at once<br/>audio is recorded locally]
-    B --> C[Speech streams to<br/>Deepgram or ElevenLabs]
+    B --> C[Selected speech provider transcribes audio]
     C --> D[Dictionary, snippets<br/>and smart formatting]
     D --> E[Optional AI refinement]
     E --> F[Pasted into the window<br/>you started in]
 ```
 
 1. **Press the shortcut.** The microphone opens first, so nothing you say at the start is lost, and the recording is saved locally from the first moment.
-2. **Speak.** Audio streams to your speech provider from Rust. No API key ever reaches the app's web views.
+2. **Speak.** The native app captures audio and handles speech requests. Custom speech endpoints receive the finished recording as a WAV.
 3. **Press it again.** Your dictionary corrections, snippets and spoken commands like "new line" are applied, then optional AI refinement.
 4. **Done.** The text is pasted into the app you were using, or copied with a clear reason if that app is gone.
 
@@ -169,7 +169,7 @@ flowchart LR
 ## Install
 
 1. Download the latest installer from [**Releases**](https://github.com/Tanjim-Islam/Dictation-HUD/releases/latest).
-2. Open **Settings**, choose Deepgram or ElevenLabs, and add an API key.
+2. Open **Settings → Speech to text** and choose your speech service. For an OpenAI-compatible service, choose **Custom**, enter its API URL and model ID, and save. Add a bearer API key if your server requires one. **Settings → AI refinement → Custom** has its own URL, model, and key.
 3. Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>H</kbd> in any app and start talking.
 
 Updates are signed and install from inside the app when a new version is out.
@@ -192,7 +192,7 @@ npm run dev              # the app with hot reload
 npm run dev:frontend     # the UI only, in a browser, with a mocked backend
 ```
 
-Development builds can read API keys from a `.env` file at the repo root (`DEEPGRAM_API_KEY`, `ELEVENLABS_API_KEY`, `OPENROUTER_API_KEY`, `MEGALLM_API_KEY`). Release builds never read `.env`; add keys in Settings.
+Development builds can read API keys from a `.env` file at the repo root (`DEEPGRAM_API_KEY`, `ELEVENLABS_API_KEY`, `OPENROUTER_API_KEY`). For a release build, add keys in Settings.
 
 </details>
 

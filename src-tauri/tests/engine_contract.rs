@@ -15,6 +15,17 @@ use dictation_hud::session::machine::{
   DeliveryOutcome, Input, Outcome, Phase, Processed, SessionId, Snapshot, Trigger,
 };
 use dictation_hud::session::SessionHandle;
+use dictation_hud::{
+  db::{
+    sessions::{NewSession, Processing},
+    Db,
+  },
+  refine, textproc,
+};
+#[path = "support/custom_contract.rs"]
+mod custom_contract;
+#[path = "support/refine_http.rs"]
+mod refine_http;
 
 struct TestHost {
   registry: Registry,
@@ -22,6 +33,11 @@ struct TestHost {
   engine: Mutex<Option<EngineHandle>>,
   delivered: Mutex<Vec<String>>,
   outcomes: Mutex<Vec<Outcome>>,
+  refinement: Option<(
+    refine::RefineProvider,
+    Option<dictation_hud::custom::Connection>,
+    Arc<Db>,
+  )>,
 }
 
 impl TestHost {
@@ -32,6 +48,7 @@ impl TestHost {
       engine: Mutex::new(None),
       delivered: Mutex::new(Vec::new()),
       outcomes: Mutex::new(Vec::new()),
+      refinement: None,
     })
   }
 }
@@ -66,7 +83,56 @@ impl Host for TestHost {
   }
   fn process(&self, id: SessionId, text: String, session: &SessionHandle) {
     let s = session.clone();
-    tauri::async_runtime::spawn(async move { s.send(Input::Processed(id, Processed::Text(text))).await });
+    let refinement = self.refinement.clone();
+    let provider = self.provider.clone();
+    tauri::async_runtime::spawn(async move {
+      let text = if let Some((p, custom, db)) = refinement {
+        let key = id.to_string();
+        db.create_session(&NewSession {
+          id: &key,
+          trigger: "tray",
+          provider: &provider,
+          model: "mock-1",
+          language: "en",
+          retry_of: None,
+        })
+        .unwrap();
+        let lex = textproc::Lexicon {
+          snippets: vec![textproc::Snippet {
+            id: 1,
+            trigger: "my signature".into(),
+            expansion: "PRIVATE SIGNATURE".into(),
+          }],
+          ..Default::default()
+        };
+        let prepared = textproc::prepare(&text, &lex, true, textproc::Target::Prose);
+        let formatted = textproc::finish(&prepared.text, &prepared.expansions).unwrap();
+        let req = refine::Request {
+          text: &prepared.text,
+          vocabulary: &[],
+          context: Some("Answer the question."),
+          code: false,
+          timeout: Duration::from_secs(3),
+        };
+        let result = refine::refine(&p, Some("fixture".into()), "fixture", &req, custom.as_ref()).await;
+        let (final_text, status) = refine::finish(result, &prepared.expansions, &formatted);
+        db.save_processing(
+          &key,
+          &Processing {
+            raw_text: &text,
+            formatted_text: &formatted,
+            final_text: &final_text,
+            refine_status: status,
+            ..Default::default()
+          },
+        )
+        .unwrap();
+        final_text
+      } else {
+        text
+      };
+      s.send(Input::Processed(id, Processed::Text(text))).await
+    });
   }
   fn deliver(&self, id: SessionId, text: String, session: &SessionHandle) {
     self.delivered.lock().unwrap().push(text);
@@ -118,6 +184,52 @@ fn third_provider_runs_full_session_without_orchestration_changes() {
       }]
     );
   });
+}
+
+#[tokio::test]
+async fn synthetic_audio_through_refinement_history_and_delivery() {
+  use serde_json::{json, Value};
+  for (reply, expected, status) in [
+    ("Can you send ⟦1⟧?", "Can you send PRIVATE SIGNATURE?", "ok"),
+    ("Yes, I sent it.", "Can you send PRIVATE SIGNATURE", "failed"),
+    ("Can you send?", "Can you send PRIVATE SIGNATURE", "failed"),
+    ("Can you send ⟦1⟧? Yes.", "Can you send PRIVATE SIGNATURE", "failed"),
+  ] {
+    let (base, request) = refine_http::once(
+      "/chat",
+      json!({"choices":[{"finish_reason":"stop","message":{"content":reply}}]}),
+    )
+    .await;
+    let p = refine::RefineProvider {
+      chat_url: Box::leak(format!("{base}/chat").into_boxed_str()),
+      ..*refine::provider("openrouter").unwrap()
+    };
+    let db = Arc::new(Db::open_in_memory().unwrap());
+    let mut host = TestHost::new(
+      registry_with(MockAdapter::new(
+        "acme",
+        MockBehavior::Transcribe(vec!["can you".into(), "send my signature".into()]),
+      )),
+      "acme",
+    );
+    Arc::get_mut(&mut host).unwrap().refinement = Some((p, None, db.clone()));
+    let session = actor::spawn(host.clone());
+    session.send(Input::Start(Trigger::Tray)).await;
+    wait_phase(&session, Phase::Listening, 3).await;
+    let id = session.snapshot().await.unwrap().session_id.unwrap();
+    session.send(Input::Finish(Trigger::Tray)).await;
+    wait_phase(&session, Phase::Idle, 5).await;
+    assert_eq!(host.delivered.lock().unwrap().as_slice(), [expected]);
+    let row = db.session(&id).unwrap().unwrap();
+    assert_eq!(row.raw_text.as_deref(), Some("can you send my signature"));
+    assert_eq!(row.refine_status.as_deref(), Some(status));
+    assert_eq!(row.final_text.as_deref(), Some(expected));
+    assert_eq!(db.versions(&id).unwrap()[0].final_text, expected);
+    let wire = request.await.unwrap();
+    let data: Value = serde_json::from_str(wire["messages"][1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(data["transcript"], "Can you send ⟦1⟧");
+    assert!(!wire.to_string().contains("PRIVATE SIGNATURE"));
+  }
 }
 
 #[test]

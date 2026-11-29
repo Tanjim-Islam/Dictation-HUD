@@ -170,6 +170,14 @@ impl Services {
       dg_secrets.get(names::DEEPGRAM).or_else(|| dev_env("DEEPGRAM_API_KEY"))
     }))));
     registry.register(Arc::new(ElevenLabs::new(pool.clone())));
+    let settings_app = app.clone();
+    let custom_secrets = secrets.clone();
+    registry.register_factory("custom".into(), move || {
+      Arc::new(crate::providers::custom::CustomSpeech {
+        config: crate::settings::load(&settings_app).custom_speech,
+        secrets: custom_secrets.clone(),
+      })
+    });
     #[cfg(all(debug_assertions, feature = "test-helpers"))]
     if test_mode() {
       use crate::providers::mock::{MockAdapter, MockBehavior};
