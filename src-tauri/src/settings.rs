@@ -7,9 +7,8 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
 
-pub const SETTINGS_VERSION: u32 = 3;
+pub const SETTINGS_VERSION: u32 = 4;
 pub const DEFAULT_OPENROUTER_MODEL: &str = "openrouter/free";
-pub const DEFAULT_MEGALLM_MODEL: &str = "gpt-4o-mini";
 /// Former default that OpenRouter no longer serves (HTTP 404).
 const DEAD_OPENROUTER_MODELS: &[&str] = &["openai/gpt-oss-20b:free", "dots-studio/dots-3-note-preview:free"];
 
@@ -21,11 +20,15 @@ pub struct Settings {
   pub version: u32,
   // Delivery
   pub auto_paste: bool,
+  /// Adapt prose to the local caret boundaries. No surrounding text leaves the device.
+  pub smart_paste: bool,
   pub autostart: bool,
   // Speech to text
   pub stt_provider: String,
   pub deepgram_model: String,
   pub elevenlabs_model: String,
+  pub custom_speech: crate::custom::Connection,
+  pub custom_refinement: crate::custom::Connection,
   /// App language code (`en`, `bn`, `multi`, ...).
   pub language: String,
   /// Local speech model (catalog id) when `stt_provider` is `local`.
@@ -49,7 +52,6 @@ pub struct Settings {
   pub ai_refine: bool,
   pub ai_provider: String,
   pub openrouter_model: String,
-  pub megallm_model: String,
   /// Ollama model tag for local refinement (empty until the user picks one).
   pub ollama_model: String,
   /// LM Studio model key for local refinement (empty until the user picks one).
@@ -84,10 +86,16 @@ impl Default for Settings {
     Self {
       version: SETTINGS_VERSION,
       auto_paste: true,
+      smart_paste: true,
       autostart: false,
       stt_provider: "deepgram".into(),
       deepgram_model: "nova-3".into(),
       elevenlabs_model: "scribe_v2_realtime".into(),
+      custom_speech: crate::custom::Connection {
+        model: "whisper-1".into(),
+        ..Default::default()
+      },
+      custom_refinement: Default::default(),
       language: "en".into(),
       local_stt_model: crate::local_asr::catalog::DEFAULT_MODEL.into(),
       local_model_paths: BTreeMap::new(),
@@ -101,7 +109,6 @@ impl Default for Settings {
       ai_refine: true,
       ai_provider: "openrouter".into(),
       openrouter_model: DEFAULT_OPENROUTER_MODEL.into(),
-      megallm_model: DEFAULT_MEGALLM_MODEL.into(),
       ollama_model: String::new(),
       lmstudio_model: String::new(),
       audio_retention_days: 14,
@@ -118,21 +125,40 @@ impl Default for Settings {
 impl Settings {
   /// Parses a stored value. Missing fields keep defaults; a mistyped object yields defaults.
   pub fn from_stored(value: serde_json::Value) -> Self {
-    let mut s: Settings = serde_json::from_value(value).unwrap_or_default();
+    let saved_speech = value.get("stt_provider").and_then(|id| id.as_str()).map(str::to_owned);
+    let saved_provider = value
+      .get("ai_provider")
+      .map(|id| id.as_str().unwrap_or_default().to_owned());
+    let saved_enabled = value.get("ai_refine").and_then(|v| v.as_bool());
+    let mut s: Settings = serde_json::from_value(value).unwrap_or_else(|_| {
+      let mut defaults = Self::default();
+      if let Some(id) = saved_speech {
+        defaults.stt_provider = id;
+      }
+      if let Some(id) = saved_provider {
+        defaults.ai_provider = id;
+      }
+      if let Some(enabled) = saved_enabled {
+        defaults.ai_refine = enabled;
+      }
+      defaults
+    });
     s.sanitize();
     s
   }
 
   fn sanitize(&mut self) {
-    if !matches!(
-      self.ai_provider.as_str(),
-      "openrouter" | "megallm" | "ollama" | "lmstudio"
-    ) {
+    if crate::refine::provider(&self.ai_provider).is_none() {
+      // An upgrade must not send dictation to another service without an explicit opt-in.
+      self.ai_refine = false;
       self.ai_provider = "openrouter".into();
     }
     self.ollama_model = self.ollama_model.trim().to_string();
     self.lmstudio_model = self.lmstudio_model.trim().to_string();
-    if !matches!(self.stt_provider.as_str(), "deepgram" | "elevenlabs" | "local") {
+    if !matches!(
+      self.stt_provider.as_str(),
+      "deepgram" | "elevenlabs" | "local" | "custom"
+    ) {
       self.stt_provider = "deepgram".into();
     }
     if crate::local_asr::catalog::get(&self.local_stt_model).is_none() {
@@ -148,9 +174,6 @@ impl Settings {
       .filter(|d| !d.is_empty());
     if self.openrouter_model.trim().is_empty() || DEAD_OPENROUTER_MODELS.contains(&self.openrouter_model.as_str()) {
       self.openrouter_model = DEFAULT_OPENROUTER_MODEL.into();
-    }
-    if self.megallm_model.trim().is_empty() {
-      self.megallm_model = DEFAULT_MEGALLM_MODEL.into();
     }
     if self.language.trim().is_empty() {
       self.language = "en".into();
@@ -177,6 +200,7 @@ impl Settings {
   pub fn stt_model(&self) -> &str {
     match self.stt_provider.as_str() {
       "elevenlabs" => &self.elevenlabs_model,
+      "custom" => &self.custom_speech.model,
       "local" => &self.local_stt_model,
       _ => &self.deepgram_model,
     }
@@ -185,8 +209,8 @@ impl Settings {
   /// Model id for the selected refinement provider.
   pub fn refine_model(&self) -> &str {
     match self.ai_provider.as_str() {
-      "megallm" => &self.megallm_model,
       "ollama" => &self.ollama_model,
+      "custom" => &self.custom_refinement.model,
       "lmstudio" => &self.lmstudio_model,
       _ => &self.openrouter_model,
     }
@@ -196,7 +220,12 @@ impl Settings {
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 pub struct SettingsPatch {
+  #[serde(skip)]
+  pub custom_speech: Option<crate::custom::Connection>,
+  #[serde(skip)]
+  pub custom_refinement: Option<crate::custom::Connection>,
   pub auto_paste: Option<bool>,
+  pub smart_paste: Option<bool>,
   pub stt_provider: Option<String>,
   pub deepgram_model: Option<String>,
   pub elevenlabs_model: Option<String>,
@@ -215,7 +244,6 @@ pub struct SettingsPatch {
   pub ai_refine: Option<bool>,
   pub ai_provider: Option<String>,
   pub openrouter_model: Option<String>,
-  pub megallm_model: Option<String>,
   pub ollama_model: Option<String>,
   pub lmstudio_model: Option<String>,
   pub audio_retention_days: Option<u32>,
@@ -234,7 +262,10 @@ impl SettingsPatch {
       ($($n:ident),*) => { $( if self.$n.is_some() { f.push(stringify!($n)); } )* };
     }
     has!(
+      custom_speech,
+      custom_refinement,
       auto_paste,
+      smart_paste,
       stt_provider,
       deepgram_model,
       elevenlabs_model,
@@ -251,7 +282,6 @@ impl SettingsPatch {
       ai_refine,
       ai_provider,
       openrouter_model,
-      megallm_model,
       ollama_model,
       lmstudio_model,
       audio_retention_days,
@@ -269,7 +299,10 @@ impl SettingsPatch {
       ($($f:ident),*) => { $( if let Some(v) = self.$f { s.$f = v; } )* };
     }
     set!(
+      custom_speech,
+      custom_refinement,
       auto_paste,
+      smart_paste,
       echo_cancellation,
       noise_suppression,
       mute_audio,
@@ -292,7 +325,6 @@ impl SettingsPatch {
       language,
       local_stt_model,
       openrouter_model,
-      megallm_model,
       ollama_model,
       lmstudio_model,
       flowbar_edge,
@@ -312,11 +344,11 @@ impl SettingsPatch {
   }
 }
 
-/// Builds settings from the store, migrating v1 (`behavior` + loose `model`,
-/// `megallm_model`, `language` keys) on first load. Pure so it can be tested.
+/// Builds settings from older versioned objects or v1's loose keys.
 pub fn migrate(get: impl Fn(&str) -> Option<serde_json::Value>) -> (Settings, bool) {
   if let Some(v) = get("settings") {
-    return (Settings::from_stored(v), false);
+    let migrate = v["version"].as_u64().unwrap_or(0) < u64::from(SETTINGS_VERSION);
+    return (Settings::from_stored(v), migrate);
   }
   let mut s = get("behavior").map(Settings::from_stored).unwrap_or_default();
   let text = |k: &str| {
@@ -326,9 +358,6 @@ pub fn migrate(get: impl Fn(&str) -> Option<serde_json::Value>) -> (Settings, bo
   };
   if let Some(m) = text("model") {
     s.openrouter_model = m;
-  }
-  if let Some(m) = text("megallm_model") {
-    s.megallm_model = m;
   }
   if let Some(l) = text("language") {
     s.language = l;
@@ -344,7 +373,7 @@ pub fn load(app: &AppHandle) -> Settings {
   let (settings, migrated) = migrate(|k| store.get(k));
   if migrated {
     store.set("settings", serde_json::to_value(&settings).unwrap_or_default());
-    for k in ["behavior", "model", "megallm_model", "language"] {
+    for k in ["behavior", "model", "megallm_model", "megallm_key", "language"] {
       store.delete(k);
     }
     let _ = store.save();
@@ -355,8 +384,17 @@ pub fn load(app: &AppHandle) -> Settings {
 
 pub fn save(app: &AppHandle, settings: &Settings) -> Result<(), String> {
   let store = app.store("prefs.json").map_err(|e| e.to_string())?;
+  let previous = store.get("settings");
   store.set("settings", serde_json::to_value(settings).map_err(|e| e.to_string())?);
-  store.save().map_err(|e| e.to_string())
+  if let Err(error) = store.save() {
+    if let Some(previous) = previous {
+      store.set("settings", previous);
+    } else {
+      store.delete("settings");
+    }
+    return Err(error.to_string());
+  }
+  Ok(())
 }
 
 #[cfg(test)]
@@ -395,24 +433,50 @@ mod tests {
     ]);
     let (s, migrated) = migrate(|k| m.get(k).cloned());
     assert!(migrated);
-    assert_eq!(s.ai_provider, "megallm");
+    assert_eq!(s.ai_provider, "openrouter");
+    assert!(!s.ai_refine);
     assert_eq!(s.stt_provider, "elevenlabs");
     assert!(!s.echo_cancellation);
-    assert_eq!(s.megallm_model, "claude-x");
+    assert!(serde_json::to_value(&s).unwrap().get("megallm_model").is_none());
     assert_eq!(s.language, "en-US");
     assert_eq!(s.openrouter_model, DEFAULT_OPENROUTER_MODEL, "dead model replaced");
     assert_eq!(s.version, SETTINGS_VERSION);
   }
 
   #[test]
-  fn existing_v2_is_not_remigrated() {
+  fn current_settings_are_not_remigrated() {
     let m = store(&[
-      ("settings", serde_json::json!({ "language": "bn" })),
+      (
+        "settings",
+        serde_json::json!({ "version": SETTINGS_VERSION, "language": "bn" }),
+      ),
       ("language", serde_json::json!("fr")),
     ]);
     let (s, migrated) = migrate(|k| m.get(k).cloned());
     assert!(!migrated);
     assert_eq!(s.language, "bn");
+  }
+
+  #[test]
+  fn removed_provider_migrates_once_without_enabling_a_different_service() {
+    for (previous, enabled) in [
+      ("megallm", false),
+      ("openrouter", true),
+      ("lmstudio", true),
+      ("ollama", true),
+    ] {
+      let old = serde_json::json!({ "version":3, "ai_provider":previous, "ai_refine":true,
+        "openrouter_model":"keep-this", "megallm_model":"retired", "language":"bn" });
+      let (s, changed) = migrate(|key| (key == "settings").then(|| old.clone()));
+      assert!(changed);
+      assert_eq!(s.ai_refine, enabled);
+      assert_eq!(s.ai_provider, if enabled { previous } else { "openrouter" });
+      assert_eq!(s.openrouter_model, "keep-this");
+      assert_eq!(s.language, "bn");
+      let saved = serde_json::to_value(&s).unwrap();
+      assert!(saved.get("megallm_model").is_none());
+      assert!(!migrate(|key| (key == "settings").then(|| saved.clone())).1);
+    }
   }
 
   #[test]
@@ -426,6 +490,13 @@ mod tests {
       "deepgram"
     );
     assert_eq!(Settings::from_stored(serde_json::json!("garbage")), Settings::default());
+    for (id, enabled) in [("megallm", true), ("ollama", false)] {
+      let s = Settings::from_stored(serde_json::json!({
+        "ai_provider": id, "ai_refine": enabled, "audio_retention_days": "invalid"
+      }));
+      assert!(!s.ai_refine);
+      assert_eq!(s.ai_provider, if id == "ollama" { "ollama" } else { "openrouter" });
+    }
   }
 
   #[test]
@@ -502,8 +573,6 @@ mod tests {
     let s =
       Settings::from_stored(serde_json::json!({ "ai_provider": "lmstudio", "lmstudio_model": "google/gemma-3-4b" }));
     assert_eq!(s.refine_model(), "google/gemma-3-4b");
-    let s = Settings::from_stored(serde_json::json!({ "ai_provider": "megallm" }));
-    assert_eq!(s.refine_model(), DEFAULT_MEGALLM_MODEL);
     let s = Settings::from_stored(serde_json::json!({ "ai_provider": "nope" }));
     assert_eq!(s.ai_provider, "openrouter");
   }
@@ -522,7 +591,7 @@ mod tests {
     assert_eq!(s.ai_provider, "lmstudio");
     assert_eq!(s.lmstudio_model, "qwen/qwen3-4b-2507");
     assert_eq!(s.ollama_model, "gemma3:4b");
-    assert_eq!(s.version, 3);
+    assert_eq!(s.version, SETTINGS_VERSION);
   }
 
   #[test]

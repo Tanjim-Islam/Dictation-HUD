@@ -1,6 +1,6 @@
-import { memo } from 'react';
+import { memo, useRef, type RefObject } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Copy, Download, FileText, LifeBuoy, MoreHorizontal, RotateCcw, Sparkles, Trash2, VolumeX } from 'lucide-react';
+import { Copy, Download, FileText, LifeBuoy, MoreHorizontal, Pencil, RotateCcw, Sparkles, Trash2, VolumeX } from 'lucide-react';
 import type { HistoryItem } from '@/lib/api';
 import { Badge, Spinner } from '@/components/ui/misc';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -14,18 +14,30 @@ import { usePlayer } from './player-context';
 
 const iconButton = 'flex size-7 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface-strong hover:text-ink data-[state=open]:bg-surface-strong data-[state=open]:text-ink';
 
-export function ItemMenu({ item, onDetails, align = 'end' }: { item: HistoryItem; onDetails?: () => void; align?: 'start' | 'end' }) {
+export function ItemMenu({ item, triggerRef, onDetails, onFix }: {
+  item: HistoryItem;
+  triggerRef: RefObject<HTMLButtonElement>;
+  onDetails?: () => void;
+  onFix?: () => void;
+}) {
   const a = useHistoryActions();
+  const fixSelected = useRef(false);
   const text = displayText(item);
   const audio = hasAudio(item);
   const busy = a.busy.has(item.id);
   const running = item.status === 'in_progress';
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className={iconButton} aria-label="More actions" title="More actions">
+      <DropdownMenuTrigger ref={triggerRef} className={iconButton} aria-label="More actions" title="More actions">
         <MoreHorizontal className="size-[16px]" strokeWidth={1.8} />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={align} className="min-w-[210px]">
+      <DropdownMenuContent align="end" className="min-w-[210px]" onCloseAutoFocus={(event) => {
+        if (fixSelected.current) {
+          fixSelected.current = false;
+          event.preventDefault();
+          onFix?.();
+        }
+      }}>
         {onDetails && (
           <DropdownMenuItem onSelect={onDetails}>
             <FileText /> Details
@@ -38,7 +50,12 @@ export function ItemMenu({ item, onDetails, align = 'end' }: { item: HistoryItem
         )}
         {audio && (
           <DropdownMenuItem disabled={busy || running} onSelect={() => a.retry(item)}>
-            <RotateCcw /> Retry transcript
+            <RotateCcw /> Compare retries
+          </DropdownMenuItem>
+        )}
+        {text && !running && (
+          <DropdownMenuItem disabled={busy || !onFix} onSelect={() => { fixSelected.current = true; }}>
+            <Pencil /> Fix and remember
           </DropdownMenuItem>
         )}
         {item.raw_text?.trim() && (
@@ -70,8 +87,9 @@ export function ItemMenu({ item, onDetails, align = 'end' }: { item: HistoryItem
   );
 }
 
-export const HistoryRow = memo(function HistoryRow({ item, onOpen }: { item: HistoryItem; onOpen: (id: string) => void }) {
+export const HistoryRow = memo(function HistoryRow({ item, onOpen }: { item: HistoryItem; onOpen: (id: string, correctionTrigger?: HTMLButtonElement) => void }) {
   const a = useHistoryActions();
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const player = usePlayer();
   const text = displayText(item);
   const tag = rowTag(item);
@@ -92,9 +110,7 @@ export const HistoryRow = memo(function HistoryRow({ item, onOpen }: { item: His
           <span className={cn('line-clamp-4 whitespace-pre-wrap break-words', busy && 'animate-pulse')}>{text || emptyLine(item)}</span>
         </button>
         {tag && (
-          <div className="mt-1.5">
-            <Badge tone={tag.tone}>{tag.label}</Badge>
-          </div>
+          <div className="mt-1"><Badge tone={tag.tone}>{tag.label}</Badge></div>
         )}
         <AnimatePresence initial={false}>
           {playing && (
@@ -123,7 +139,8 @@ export const HistoryRow = memo(function HistoryRow({ item, onOpen }: { item: His
             )}
           </>
         )}
-        <ItemMenu item={item} onDetails={() => onOpen(item.id)} />
+        <ItemMenu item={item} triggerRef={menuTrigger} onDetails={() => onOpen(item.id)}
+          onFix={() => { if (menuTrigger.current) onOpen(item.id, menuTrigger.current); }} />
       </div>
     </div>
   );

@@ -85,12 +85,12 @@ pub async fn transcribe(
   let ack_allowance = Duration::from_secs(3) * checkpoints as u32;
   let deadline = tokio::time::Instant::now() + send_time + ack_allowance + finalize_timeout;
   let hard_deadline = deadline + Duration::from_millis(super::RECOVERY_BUDGET_MS);
-  let mut recovering = false;
+  let mut extended_finalize = false;
   let mut finals: Vec<String> = Vec::new();
   let result = loop {
     tokio::select! {
       _ = cancel.cancelled() => break Err(ProviderError::Protocol("cancelled".into())),
-      _ = tokio::time::sleep_until(if recovering { hard_deadline } else { deadline }) => break Err(ProviderError::Timeout),
+      _ = tokio::time::sleep_until(if extended_finalize { hard_deadline } else { deadline }) => break Err(ProviderError::Timeout),
       ev = events_rx.recv() => match ev {
         Some((sid, _)) if sid != id => {}
         Some((_, SttEvent::Final(text))) => {
@@ -100,9 +100,9 @@ pub async fn transcribe(
           }
         }
         Some((_, SttEvent::Finalized)) => break Ok(finals.join(" ")),
-        // Failover to another pooled key: give it time to take the replayed audio.
-        Some((_, SttEvent::Reconnecting)) => {
-          recovering = true;
+        // Batch transcription and failover both need time to process the complete audio.
+        Some((_, SttEvent::Reconnecting | SttEvent::BatchProcessing)) => {
+          extended_finalize = true;
         }
         Some((_, SttEvent::Failed(e))) => break Err(e),
         Some(_) => {}

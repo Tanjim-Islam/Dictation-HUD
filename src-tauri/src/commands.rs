@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::audio::{self, DeviceInfo};
 use crate::credentials::names;
+use crate::custom::{Connection, Operation};
 use crate::local_llm::{self, detect, scan, server, LocalApp, LocalModel, Pick};
 use crate::providers::elevenlabs_pool::{ImportReport, KeyStatus, PoolView};
 use crate::providers::ProviderDescriptor;
@@ -44,12 +45,45 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Set
   apply_settings_patch(&app, patch)
 }
 
-/// The one path for changing settings (commands and tray): save, broadcast, run side effects.
-pub fn apply_settings_patch(app: &AppHandle, patch: SettingsPatch) -> Result<Settings, String> {
+/// None keeps the key for this exact destination. An explicitly empty key removes it.
+#[tauri::command]
+pub fn save_custom_connection(
+  app: AppHandle,
+  services: State<'_, Services>,
+  operation: Operation,
+  base_url: String,
+  model: String,
+  key: Option<String>,
+) -> Result<Settings, String> {
+  let config = Connection {
+    base_url: base_url.trim().to_owned(),
+    model: model.trim().to_owned(),
+  };
+  config.save(operation, key.as_deref(), services.secrets.as_ref(), |config| {
+    let mut patch = SettingsPatch::default();
+    match operation {
+      Operation::Speech => patch.custom_speech = Some(config),
+      Operation::Refinement => patch.custom_refinement = Some(config),
+    }
+    apply_settings_patch(&app, patch)
+  })
+}
+
+// Async settings commands and the synchronous tray share a single read-modify-write path.
+static SETTINGS_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn store_patch(app: &AppHandle, patch: SettingsPatch) -> Result<Settings, String> {
+  let _guard = SETTINGS_WRITE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
   let mut s = settings::load(app);
-  let fields = patch.fields().join(",");
   patch.apply(&mut s);
   settings::save(app, &s)?;
+  Ok(s)
+}
+
+/// The one path for changing settings (commands and tray): save, broadcast, run side effects.
+pub fn apply_settings_patch(app: &AppHandle, patch: SettingsPatch) -> Result<Settings, String> {
+  let fields = patch.fields().join(",");
+  let s = store_patch(app, patch)?;
   let _ = app.emit(SETTINGS_EVENT, &s);
   if fields.contains("audio_retention_days") {
     crate::history::sweep_soon(app);
@@ -87,8 +121,20 @@ pub struct ProvidersOverview {
 }
 
 #[tauri::command]
-pub async fn providers_overview(services: State<'_, Services>) -> Result<ProvidersOverview, String> {
-  let stt = services
+pub async fn providers_overview(app: AppHandle, services: State<'_, Services>) -> Result<ProvidersOverview, String> {
+  let settings = settings::load(&app);
+  let custom_source = |operation: Operation| {
+    if operation
+      .config(&settings)
+      .key(operation, services.secrets.as_ref())
+      .is_ok_and(|key| key.is_some())
+    {
+      KeySource::Saved
+    } else {
+      KeySource::None
+    }
+  };
+  let mut stt: Vec<_> = services
     .registry
     .ids()
     .into_iter()
@@ -96,6 +142,7 @@ pub async fn providers_overview(services: State<'_, Services>) -> Result<Provide
     .map(|a| {
       let descriptor = a.descriptor();
       let key_source = match descriptor.id.as_str() {
+        "custom" => custom_source(Operation::Speech),
         "deepgram" => services.key_source(names::DEEPGRAM, "DEEPGRAM_API_KEY"),
         "elevenlabs" => {
           let v = services.pool.view();
@@ -116,6 +163,7 @@ pub async fn providers_overview(services: State<'_, Services>) -> Result<Provide
       }
     })
     .collect();
+  stt.sort_by_key(|p| p.descriptor.id == "custom");
   let refine = refine::PROVIDERS
     .iter()
     .map(|p| match p.local {
@@ -130,6 +178,14 @@ pub async fn providers_overview(services: State<'_, Services>) -> Result<Provide
           installed,
         }
       }
+      None if p.id == "custom" => RefineProviderView {
+        id: p.id,
+        name: p.name,
+        configured: settings.custom_refinement.endpoint(Operation::Refinement).is_ok(),
+        key_source: custom_source(Operation::Refinement),
+        local: false,
+        installed: true,
+      },
       None => {
         let key_source = services.key_source(p.secret, p.env);
         RefineProviderView {
@@ -150,7 +206,6 @@ fn secret_name(provider: &str) -> Result<&'static str, String> {
   match provider {
     "deepgram" => Ok(names::DEEPGRAM),
     "openrouter" => Ok(names::OPENROUTER),
-    "megallm" => Ok(names::MEGALLM),
     _ => Err(format!("unknown provider {provider}")),
   }
 }
@@ -218,11 +273,54 @@ fn status_message(provider: &str, code: u16) -> TestResult {
   }
 }
 
-/// Checks a saved key through the same backend paths dictation uses. Never spends audio credits.
+/// Checks provider credentials or exercises a saved custom connection with synthetic data.
 #[tauri::command]
-pub async fn test_provider(services: State<'_, Services>, provider: String) -> Result<TestResult, String> {
+pub async fn test_provider(
+  app: AppHandle,
+  services: State<'_, Services>,
+  provider: String,
+) -> Result<TestResult, String> {
   let client = http()?;
   let (name, request) = match provider.as_str() {
+    "custom_speech" | "custom_refinement" => {
+      let op = if provider == "custom_speech" {
+        Operation::Speech
+      } else {
+        Operation::Refinement
+      };
+      let s = settings::load(&app);
+      let config = op.config(&s);
+      config.endpoint(op)?;
+      let key = config.key(op, services.secrets.as_ref())?;
+      let outcome = match op {
+        Operation::Speech => crate::providers::custom::test_connection(config, key)
+          .await
+          .map_err(|e| e.to_string()),
+        Operation::Refinement => {
+          let req = refine::Request {
+            text: "Connection test.",
+            vocabulary: &[],
+            context: None,
+            code: false,
+            timeout: refine::RETRY_TIMEOUT,
+          };
+          refine::refine(
+            refine::provider("custom").ok_or("Unknown refinement provider")?,
+            key,
+            &config.model,
+            &req,
+            Some(config),
+          )
+          .await
+          .map(|_| ())
+          .map_err(|e| e.to_string())
+        }
+      };
+      return Ok(match outcome {
+        Ok(()) => result(true, "Connection works"),
+        Err(error) => result(false, format!("Connection test failed: {error}")),
+      });
+    }
     "deepgram" => {
       let Some(key) = services
         .secrets
@@ -262,17 +360,12 @@ pub async fn test_provider(services: State<'_, Services>, provider: String) -> R
         format!("{working} of {} ElevenLabs keys work", v.keys.len()),
       ));
     }
-    "openrouter" | "megallm" => {
-      let p = refine::provider(&provider);
+    "openrouter" => {
+      let p = refine::provider(&provider).ok_or("Unknown refinement provider")?;
       let Some(key) = services.refine_key(p) else {
         return Ok(result(false, format!("Add a {} key first", p.name)));
       };
-      let url = if provider == "openrouter" {
-        "https://openrouter.ai/api/v1/key"
-      } else {
-        p.models_url
-      };
-      (p.name, client.get(url).bearer_auth(key))
+      (p.name, client.get("https://openrouter.ai/api/v1/key").bearer_auth(key))
     }
     other => return Err(format!("unknown provider {other}")),
   };
@@ -282,10 +375,13 @@ pub async fn test_provider(services: State<'_, Services>, provider: String) -> R
   })
 }
 
-/// Model ids for a refinement provider (public list for OpenRouter, key required for MegaLLM).
+/// Model ids from OpenRouter or a supported local server.
 #[tauri::command]
 pub async fn list_refine_models(services: State<'_, Services>, provider: String) -> Result<Vec<String>, String> {
-  let p = refine::provider(&provider);
+  let p = refine::provider(&provider).ok_or("Unknown refinement provider")?;
+  if p.id == "custom" {
+    return Ok(Vec::new());
+  } // The user supplies the server's model ID.
   if let Some(app) = p.local {
     return Ok(status_for(app, None).await.models.into_iter().map(|m| m.id).collect());
   }

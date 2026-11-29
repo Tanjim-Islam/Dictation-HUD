@@ -172,6 +172,44 @@ char *dh_focus(NSInteger token) {
         return json(@{@"runtime_id":@[identity(field)], @"secure":@(secure(field)), @"tab":selectedTab(lookup(token)) ?: NSNull.null});
     }
 }
+static NSString *textRange(id field, CFRange range) {
+    if (range.length == 0) return @"";
+    id param = CFBridgingRelease(AXValueCreate(kAXValueCFRangeType, &range));
+    CFTypeRef value = NULL;
+    AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)field, kAXStringForRangeParameterizedAttribute,
+                                                (__bridge CFTypeRef)param, &value);
+    id text = CFBridgingRelease(value);
+    return [text isKindOfClass:NSString.class] && [text length] == (NSUInteger)range.length ? text : nil;
+}
+bool dh_cursor_matches(NSInteger fieldToken) {
+    @autoreleasepool {
+        id field = focused();
+        return [field isEqual:lookup(fieldToken)] && !secure(field);
+    }
+}
+char *dh_cursor(NSInteger windowToken, NSInteger fieldToken) {
+    @autoreleasepool {
+        id field = lookup(fieldToken);
+        if (![frontWindow() isEqual:lookup(windowToken)] || !dh_cursor_matches(fieldToken)) return NULL;
+        id length = attr(field, kAXNumberOfCharactersAttribute);
+        id selected = attr(field, kAXSelectedTextRangeAttribute);
+        CFRange range;
+        if (![length isKindOfClass:NSNumber.class] || !selected || CFGetTypeID((__bridge CFTypeRef)selected) != AXValueGetTypeID() ||
+            !AXValueGetValue((__bridge AXValueRef)selected, kAXValueCFRangeType, &range)) return NULL;
+        NSInteger count = [length integerValue];
+        if (range.location < 0 || range.location > count || range.length < 0 || range.length > count - range.location) return NULL;
+        CFIndex end = range.location + range.length;
+        CFIndex left = MIN(range.location, 64), right = MIN(count - end, 64);
+        NSString *before = textRange(field, CFRangeMake(range.location - left, left));
+        NSString *after = textRange(field, CFRangeMake(end, right));
+        if (!before || !after || ![frontWindow() isEqual:lookup(windowToken)] || !dh_cursor_matches(fieldToken) ||
+            ![selected isEqual:attr(field, kAXSelectedTextRangeAttribute)]) return NULL;
+        // AX ranges use UTF-16 units. Leave a split character outside the context window.
+        if (before.length && CFStringIsSurrogateLowCharacter([before characterAtIndex:0])) before = [before substringFromIndex:1];
+        if (after.length && CFStringIsSurrogateHighCharacter([after characterAtIndex:after.length - 1])) after = [after substringToIndex:after.length - 1];
+        return json(@{@"before":before, @"after":after, @"focus_id":@[@(fieldToken)]});
+    }
+}
 char *dh_text(size_t limit, bool beforeCaret, NSInteger windowToken, NSInteger fieldToken) {
     @autoreleasepool {
         id field = focused();
@@ -184,11 +222,7 @@ char *dh_text(size_t limit, bool beforeCaret, NSInteger windowToken, NSInteger f
             if (!selected || !AXValueGetValue((__bridge AXValueRef)selected, kAXValueCFRangeType, &caret) || caret.location < 0) return NULL;
             CFIndex n = MIN(caret.location, (CFIndex)limit);
             CFRange range = CFRangeMake(caret.location - n, n);
-            id param = CFBridgingRelease(AXValueCreate(kAXValueCFRangeType, &range));
-            CFTypeRef result = NULL;
-            AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)field, kAXStringForRangeParameterizedAttribute,
-                (__bridge CFTypeRef)param, &result);
-            text = CFBridgingRelease(result);
+            text = textRange(field, range);
         } else {
             text = attr(field, kAXValueAttribute);
         }
@@ -207,7 +241,10 @@ bool dh_paste(NSInteger token, NSInteger fieldToken) {
         if (!fieldToken || ![focused() isEqual:lookup(fieldToken)]) return false;
         CGEventRef down = CGEventCreateKeyboardEvent(NULL, 9, true), up = CGEventCreateKeyboardEvent(NULL, 9, false);
         if (down && up) {
-            CGEventSetFlags(down, kCGEventFlagMaskCommand); CGEventSetFlags(up, kCGEventFlagMaskCommand);
+            CGEventSetFlags(down, kCGEventFlagMaskCommand);
+            // Command belongs to the synthetic key-down. Leaving it on key-up makes the
+            // session report Command held until the next physical event, blocking another paste.
+            CGEventSetFlags(up, 0);
             CGEventPost(kCGHIDEventTap, down); CGEventPost(kCGHIDEventTap, up);
         }
         if (down) CFRelease(down);

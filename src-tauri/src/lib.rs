@@ -3,19 +3,23 @@ pub mod audio;
 pub mod commands;
 pub mod credentials;
 pub mod cues;
+pub mod custom;
 pub mod db;
 pub mod delivery;
 pub mod dictionary;
+pub mod drafts;
 pub mod engine;
 pub mod flowbar;
 pub mod history;
 pub mod hotkey;
+pub mod insertion;
 pub mod learning;
 pub mod local_asr;
 pub mod local_llm;
 pub mod logging;
 pub mod prompt;
 pub mod providers;
+pub mod quick_paste;
 pub mod refine;
 pub mod services;
 pub mod session;
@@ -74,11 +78,16 @@ async fn session_intent(
 }
 
 #[tauri::command]
-async fn session_snapshot(session: State<'_, SessionHandle>) -> Result<Snapshot, String> {
-  session
+async fn session_snapshot(session: State<'_, SessionHandle>, db: State<'_, db::Db>) -> Result<Snapshot, String> {
+  let mut snapshot = session
     .snapshot()
     .await
-    .ok_or_else(|| "session manager unavailable".into())
+    .ok_or_else(|| "session manager unavailable".to_string())?;
+  snapshot.is_draft = snapshot
+    .session_id
+    .as_deref()
+    .is_some_and(|id| db.draft_for_session(id).ok().flatten().is_some());
+  Ok(snapshot)
 }
 
 #[tauri::command]
@@ -120,26 +129,23 @@ fn show_main_window(app: &AppHandle) {
 }
 
 #[tauri::command]
-fn toggle_main_zoom(window: tauri::WebviewWindow) -> Result<(), String> {
+fn drag_main_toolbar(window: tauri::WebviewWindow) -> Result<(), String> {
   #[cfg(target_os = "macos")]
   {
     extern "C" {
-      fn dh_toggle_main_zoom(window: *mut std::ffi::c_void);
+      fn dh_drag_main_toolbar(window: *mut std::ffi::c_void);
     }
     let main = window.clone();
     window
       .run_on_main_thread(move || {
         if let Ok(ptr) = main.ns_window() {
-          unsafe { dh_toggle_main_zoom(ptr) }
+          unsafe { dh_drag_main_toolbar(ptr) }
         }
       })
       .map_err(|e| e.to_string())
   }
   #[cfg(not(target_os = "macos"))]
-  {
-    let _ = window;
-    Err("Native Mac window zoom requires macOS.".into())
-  }
+  window.start_dragging().map_err(|e| e.to_string())
 }
 
 /// Remembers the main window size (logical pixels) for the next start.
@@ -150,15 +156,7 @@ fn save_window_size(app: &AppHandle) {
   let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) else {
     return;
   };
-  #[cfg(target_os = "macos")]
-  let maximized = w
-    .current_monitor()
-    .ok()
-    .flatten()
-    .is_some_and(|m| m.work_area().size == size);
-  #[cfg(not(target_os = "macos"))]
-  let maximized = w.is_maximized().unwrap_or(false);
-  if maximized || w.is_minimized().unwrap_or(false) {
+  if w.is_maximized().unwrap_or(false) || w.is_minimized().unwrap_or(false) || w.is_fullscreen().unwrap_or(false) {
     return;
   }
   let logical = size.to_logical::<f64>(scale);
@@ -195,6 +193,15 @@ fn graceful_exit(app: &AppHandle) {
 }
 
 pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
+  #[cfg(target_os = "macos")]
+  let mut context = context;
+  #[cfg(target_os = "macos")]
+  if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+    // AppKit owns the title bar and its drag surface above the webview toolbar.
+    main.decorations = true;
+    main.hidden_title = true;
+    main.title_bar_style = tauri::TitleBarStyle::Transparent;
+  }
   let app = tauri::Builder::default()
     .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
       show_main_window(app)
@@ -247,6 +254,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       app.manage(services::Services::init(app.handle()));
       app.manage(app_host::CopyReasons::default());
       app.manage(history::Busy::default());
+      app.manage(quick_paste::PasteLock::default());
+      app.manage(hotkey::Bindings::default());
       app.manage(commands::LocalPulls::default());
       app.manage(local_asr::commands::LocalDownloads::default());
       history::start_retention(app.handle());
@@ -257,10 +266,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       #[cfg(target_os = "macos")]
       if let Some(main) = app.get_webview_window("main") {
         extern "C" {
-          fn dh_configure_main_corners(window: *mut std::ffi::c_void);
+          fn dh_track_toolbar_clicks(window: *mut std::ffi::c_void);
         }
-        // AppKit setup runs on the event loop thread before the window is shown.
-        unsafe { dh_configure_main_corners(main.ns_window()?) };
+        unsafe { dh_track_toolbar_clicks(main.ns_window()?) };
       }
       // Launched at login: stay in the tray. Otherwise open the main window.
       if std::env::args().any(|a| a == "--hidden") {
@@ -285,15 +293,25 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
     })
     .invoke_handler(tauri::generate_handler![
       sparkle::sparkle_update,
-      toggle_main_zoom,
+      drag_main_toolbar,
       session_intent,
       session_snapshot,
       set_hotkey,
       get_hotkey,
+      hotkey::get_shortcut,
+      hotkey::set_shortcut,
+      quick_paste::quick_paste,
+      drafts::drafts_list,
+      drafts::draft_create,
+      drafts::draft_activate,
+      drafts::draft_edit,
+      drafts::draft_delete,
+      drafts::draft_paste,
       set_autostart,
       get_autostart,
       commands::get_settings,
       commands::update_settings,
+      commands::save_custom_connection,
       commands::providers_overview,
       commands::set_provider_key,
       commands::clear_provider_key,
@@ -322,6 +340,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       commands::audio_devices,
       history::history_list,
       history::history_detail,
+      history::history_choose_version,
+      history::history_fix,
       history::history_audio,
       history::history_copy,
       history::history_retry,

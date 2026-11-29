@@ -5,6 +5,7 @@
 //! with the session id, so adding a provider means implementing [`SttAdapter`] and registering
 //! it; nothing in session, audio, or UI orchestration changes.
 
+pub mod custom;
 pub mod deepgram;
 pub mod elevenlabs;
 pub mod elevenlabs_pool;
@@ -82,6 +83,8 @@ pub enum SttEvent {
   Finalized,
   /// A pooled key failed and the stream moved to the next one; buffered audio is replayed.
   Reconnecting,
+  /// Audio is complete; this server transcribes the full recording during finalization.
+  BatchProcessing,
   Failed(ProviderError),
 }
 
@@ -173,22 +176,29 @@ pub trait SttAdapter: Send + Sync + 'static {
   fn spawn(&self, ctx: StreamCtx);
 }
 
+type AdapterFactory = Arc<dyn Fn() -> Arc<dyn SttAdapter> + Send + Sync>;
+
 #[derive(Default, Clone)]
 pub struct Registry {
-  adapters: BTreeMap<String, Arc<dyn SttAdapter>>,
+  adapters: BTreeMap<String, AdapterFactory>,
 }
 
 impl Registry {
   pub fn register(&mut self, adapter: Arc<dyn SttAdapter>) {
-    self.adapters.insert(adapter.descriptor().id, adapter);
+    self.register_factory(adapter.descriptor().id, move || adapter.clone());
+  }
+
+  /// Resolve mutable endpoint settings once when a recording or History retry begins.
+  pub fn register_factory(&mut self, id: String, make: impl Fn() -> Arc<dyn SttAdapter> + Send + Sync + 'static) {
+    self.adapters.insert(id, Arc::new(make));
   }
 
   pub fn get(&self, id: &str) -> Option<Arc<dyn SttAdapter>> {
-    self.adapters.get(id).cloned()
+    self.adapters.get(id).map(|make| make())
   }
 
   pub fn descriptors(&self) -> Vec<ProviderDescriptor> {
-    self.adapters.values().map(|a| a.descriptor()).collect()
+    self.adapters.values().map(|make| make().descriptor()).collect()
   }
 
   pub fn ids(&self) -> Vec<String> {

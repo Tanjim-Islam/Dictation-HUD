@@ -17,8 +17,8 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound};
 use windows::Win32::UI::Accessibility::{
   CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
-  IUIAutomationValuePattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, UIA_SelectionItemPatternId,
-  UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
+  IUIAutomationValuePattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character,
+  UIA_SelectionItemPatternId, UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
 };
 
 use super::focus::{is_secure_hint, FocusSnapshot, TabPos};
@@ -151,6 +151,63 @@ pub fn selected_tab(hwnd: isize) -> Option<TabPos> {
 fn last_chars(s: &str, n: usize) -> String {
   let count = s.chars().count();
   s.chars().skip(count.saturating_sub(n)).collect()
+}
+
+/// Bounded text on both sides of a real caret or selection. No ValuePattern fallback:
+/// a field value without a caret position cannot safely tell us where text will be inserted.
+pub fn cursor_context(_: &super::Target) -> Option<crate::insertion::CursorContext> {
+  with_uia(Duration::from_millis(300), move |uia| unsafe {
+    let el = uia.GetFocusedElement().ok()?;
+    if el.CurrentIsPassword().ok()?.as_bool() || secure(&el) {
+      return None;
+    }
+    let focus_id = runtime_id(&el);
+    if focus_id.is_empty() {
+      return None;
+    }
+    let tp = el
+      .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+      .ok()?;
+    let selection = tp.GetSelection().ok()?;
+    if selection.Length().ok()? != 1 {
+      return None;
+    }
+    let caret = selection.GetElement(0).ok()?;
+    let before = caret.Clone().ok()?;
+    before
+      .MoveEndpointByRange(TextPatternRangeEndpoint_End, &caret, TextPatternRangeEndpoint_Start)
+      .ok()?;
+    before
+      .MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -64)
+      .ok()?;
+    let after = caret.Clone().ok()?;
+    after
+      .MoveEndpointByRange(TextPatternRangeEndpoint_Start, &caret, TextPatternRangeEndpoint_End)
+      .ok()?;
+    after
+      .MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, 64)
+      .ok()?;
+    let before = before.GetText(256).ok()?.to_string();
+    let after = after.GetText(256).ok()?.to_string();
+    // Some controls promote character movement to whole-document movement. Do not guess.
+    if before.chars().count() > 128 || after.chars().count() > 128 {
+      return None;
+    }
+    Some(crate::insertion::CursorContext {
+      before,
+      after,
+      focus_id,
+    })
+  })
+}
+
+/// Verify the same non-secure field still has focus, without reading its text again.
+pub fn cursor_field_matches(id: &[i32]) -> bool {
+  let id = id.to_vec();
+  with_uia(Duration::from_millis(150), move |uia| unsafe {
+    let el = uia.GetFocusedElement().ok()?;
+    Some(!el.CurrentIsPassword().ok()?.as_bool() && !secure(&el) && runtime_id(&el) == id)
+  }) == Some(true)
 }
 
 /// Text before the caret in the focused control (at most `max` chars). `None` for secure

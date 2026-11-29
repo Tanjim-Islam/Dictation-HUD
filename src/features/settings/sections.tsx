@@ -16,6 +16,7 @@ import { Group, GroupLabel, Hint, Row, SectionTitle } from './parts';
 import { ShortcutField } from './ShortcutField';
 import { KeySourceBadge, SecretField } from './SecretField';
 import { ElevenLabsPool } from './ElevenLabsPool';
+import { CustomConnectionFields } from './CustomConnectionFields';
 import { UpdatesRow } from './UpdatesRow';
 import { LocalModelPicker } from './LocalModelPicker';
 import { LocalModelSelect, LocalModelsGroup, ModelsFolderRow } from './LocalSpeech';
@@ -28,10 +29,11 @@ const DEFAULT_DEVICE = '__default__';
 
 function useProviders() {
   const [overview, setOverview] = useState<ProvidersOverview | null>(null);
-  const reload = useCallback(() => {
-    api.providersOverview().then(setOverview).catch((e) => toast.error('Could not load providers', { description: errorMessage(e) }));
+  const reload = useCallback(async () => {
+    try { setOverview(await api.providersOverview()); }
+    catch (e) { toast.error('Could not load providers', { description: errorMessage(e) }); }
   }, []);
-  useEffect(reload, [reload]);
+  useEffect(() => { void reload(); }, [reload]);
   return { overview, reload };
 }
 
@@ -43,10 +45,17 @@ export function GeneralSection() {
       <SectionTitle>General</SectionTitle>
       <Group>
         <Row title="Dictation shortcut" description="Press once to start, press again to finish." control={<ShortcutField />} />
+        <Row title="Paste last dictation" description="Paste the version you kept in History." control={<ShortcutField action="paste_last" />} />
+        <Row title="Paste before AI" description="Paste the last dictation with formatting, before AI refinement." control={<ShortcutField action="paste_before_ai" />} />
         <Row
           title="Paste automatically"
           description="Insert the transcript into the app you were using. When off, it is only copied to the clipboard."
           control={<Switch aria-label="Paste automatically" checked={settings.auto_paste} onCheckedChange={(v) => update({ auto_paste: v })} />}
+        />
+        <Row
+          title="Smart pasting"
+          description="Match nearby spaces, sentence starts, and punctuation. Cursor text stays on this device. Code editors and unreadable fields keep the original text."
+          control={<Switch aria-label="Smart pasting" checked={settings.smart_paste} onCheckedChange={(v) => update({ smart_paste: v })} />}
         />
         <Row
           title="Smart formatting"
@@ -203,13 +212,14 @@ export function SpeechSection() {
             </SelectTrigger>
             <SelectContent>
               {overview.stt.map((p) => (
-                <SelectItem key={p.id} value={p.id} hint={p.configured ? undefined : p.id === 'local' ? 'No model' : 'No key'}>
+                <SelectItem key={p.id} value={p.id} hint={p.configured ? undefined : p.id === 'custom' ? 'Set up' : p.id === 'local' ? 'No model' : 'No key'}>
                   {p.name}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         } />
+        {provider.id === 'custom' ? <CustomConnectionFields operation="speech" saved={settings.custom_speech} keySource={provider.key_source} onChanged={reload} /> :
         <Row title="Model" control={provider.id === 'local' && local.models ? (
           <LocalModelSelect models={local.models} value={model.id} onChange={(v) => update({ local_stt_model: v })} />
         ) : (
@@ -225,8 +235,8 @@ export function SpeechSection() {
               ))}
             </SelectContent>
           </Select>
-        )} />
-        <Row title="Language" description={`${model.languages.length - (model.languages.includes('multi') ? 1 : 0)} languages on ${model.name}.`} control={
+        )} />}
+        <Row title="Language" description={provider.id === 'custom' ? 'Choose a language your model supports, or let it detect the language.' : `${model.languages.length - (model.languages.includes('multi') ? 1 : 0)} languages on ${model.name}.`} control={
           <Select value={langSupported ? settings.language : undefined} onValueChange={(v) => update({ language: v })}>
             <SelectTrigger className="w-[240px]" aria-label="Dictation language">
               <SelectValue placeholder="Not supported by this model" />
@@ -254,7 +264,7 @@ export function SpeechSection() {
         {provider.id === 'local' && <ModelsFolderRow onChanged={local.reload} />}
       </Group>
 
-      {provider.id === 'local' ? (
+      {provider.id === 'custom' ? null : provider.id === 'local' ? (
         local.models ? <LocalModelsGroup models={local.models} reload={local.reload} /> : <Spinner />
       ) : (
         <>
@@ -333,7 +343,7 @@ export function RefinementSection() {
   const { overview, reload } = useProviders();
   if (!settings || !overview) return <Spinner />;
   const provider = overview.refine.find((p) => p.id === settings.ai_provider) ?? overview.refine[0];
-  const modelKey = provider.id === 'megallm' ? 'megallm_model' : provider.id === 'ollama' ? 'ollama_model' : provider.id === 'lmstudio' ? 'lmstudio_model' : 'openrouter_model';
+  const modelKey = provider.id === 'ollama' ? 'ollama_model' : provider.id === 'lmstudio' ? 'lmstudio_model' : 'openrouter_model';
   const model = settings[modelKey];
   return (
     <>
@@ -345,7 +355,7 @@ export function RefinementSection() {
           control={<Switch aria-label="AI refinement" checked={settings.ai_refine} onCheckedChange={(v) => update({ ai_refine: v })} />}
         />
       </Group>
-      <div className={settings.ai_refine ? '' : 'pointer-events-none opacity-50'} aria-disabled={!settings.ai_refine}>
+      <fieldset disabled={!settings.ai_refine} className={settings.ai_refine ? 'min-w-0' : 'min-w-0 opacity-50'}>
         <GroupLabel>Model</GroupLabel>
         <Group>
           <Row title="Provider" control={
@@ -362,7 +372,9 @@ export function RefinementSection() {
               </SelectContent>
             </Select>
           } />
-          {provider.local ? (
+          {provider.id === 'custom' ? (
+            <CustomConnectionFields operation="refinement" saved={settings.custom_refinement} keySource={provider.key_source} onChanged={reload} />
+          ) : provider.local ? (
             <LocalModelPicker provider={provider.id} name={provider.name} value={model} onChange={(v) => update({ [modelKey]: v })} />
           ) : (
             <>
@@ -375,7 +387,7 @@ export function RefinementSection() {
             </>
           )}
         </Group>
-      </div>
+      </fieldset>
     </>
   );
 }

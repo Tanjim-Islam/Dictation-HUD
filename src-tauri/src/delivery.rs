@@ -27,6 +27,8 @@ pub enum CopyReason {
   KeystrokeFailed,
   /// A different tab of the same window is selected than when dictation started.
   TabChanged,
+  FocusChanged,
+  ModifiersHeld,
 }
 
 impl CopyReason {
@@ -41,6 +43,8 @@ impl CopyReason {
       CopyReason::FocusFailed => "focus_failed",
       CopyReason::KeystrokeFailed => "keystroke_failed",
       CopyReason::TabChanged => "tab_changed",
+      CopyReason::FocusChanged => "focus_changed",
+      CopyReason::ModifiersHeld => "modifiers_held",
     }
   }
 
@@ -55,6 +59,8 @@ impl CopyReason {
       CopyReason::FocusFailed => Some("Copied. The original window could not be focused."),
       CopyReason::KeystrokeFailed => Some("Copied. The paste keystroke was blocked."),
       CopyReason::TabChanged => Some("Copied. You switched tabs."),
+      CopyReason::FocusChanged => Some("Copied. The text field changed before pasting."),
+      CopyReason::ModifiersHeld => Some("Copied. Release the shortcut keys before pasting."),
     }
   }
 }
@@ -121,17 +127,18 @@ mod keys {
 
   /// Waits (bounded) for the user to release shortcut modifiers so Ctrl+V is not read as
   /// Ctrl+Shift+V or Ctrl+Alt+V.
-  pub fn wait_modifiers_released(max: std::time::Duration) {
+  pub fn wait_modifiers_released(max: std::time::Duration) -> bool {
     let deadline = std::time::Instant::now() + max;
     while std::time::Instant::now() < deadline {
       if ![VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN, VK_CONTROL]
         .iter()
         .any(|k| held(*k))
       {
-        return;
+        return true;
       }
       std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    false
   }
 
   pub fn send_paste(_: &super::Target) -> bool {
@@ -163,7 +170,9 @@ mod keys {
 use crate::target as keys;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod keys {
-  pub fn wait_modifiers_released(_: std::time::Duration) {}
+  pub fn wait_modifiers_released(_: std::time::Duration) -> bool {
+    true
+  }
   pub fn send_paste(_: &super::Target) -> bool {
     false
   }
@@ -178,6 +187,17 @@ pub fn deliver(
   target: Option<&Target>,
   tab_at_start: Option<TabPos>,
   auto_paste: bool,
+) -> Delivered {
+  deliver_with_options(app, text, target, tab_at_start, auto_paste, false)
+}
+
+pub fn deliver_with_options(
+  app: &AppHandle,
+  text: &str,
+  target: Option<&Target>,
+  tab_at_start: Option<TabPos>,
+  auto_paste: bool,
+  smart: bool,
 ) -> Delivered {
   let previous = app.clipboard().read_text().ok();
   if !write_clipboard(app, text) {
@@ -198,7 +218,9 @@ pub fn deliver(
     return Delivered::Copied(reason);
   }
   let t = target.expect("decide checked");
-  keys::wait_modifiers_released(Duration::from_millis(1500));
+  if !keys::wait_modifiers_released(Duration::from_millis(1500)) {
+    return Delivered::Copied(CopyReason::ModifiersHeld);
+  }
   // Bring the target back (if a neutral window was in front) and restore the focused control.
   // This also cancels a menu/access-key mode the shortcut's modifier release may have opened.
   if !target::activate(t) {
@@ -216,11 +238,62 @@ pub fn deliver(
   if tab_at_start.is_some() && target::tab_changed(tab_at_start.as_ref(), target::selected_tab(t.hwnd).as_ref()) {
     return Delivered::Copied(CopyReason::TabChanged);
   }
-  std::thread::sleep(Duration::from_millis(40));
-  if !keys::send_paste(t) {
-    return Delivered::Copied(CopyReason::KeystrokeFailed);
+  let context = if smart && !crate::textproc::Target::from_process(&t.process).is_code() {
+    target::cursor_context(t)
+  } else {
+    None
+  };
+  let insertion = context
+    .as_ref()
+    .map(|c| {
+      let lexicon = crate::app_host::lexicon(app);
+      let literal_edges = (
+        lexicon
+          .snippets
+          .iter()
+          .any(|s| !s.expansion.is_empty() && text.starts_with(&s.expansion)),
+        lexicon
+          .snippets
+          .iter()
+          .any(|s| !s.expansion.is_empty() && text.ends_with(&s.expansion)),
+      );
+      crate::insertion::adapt(text, c, literal_edges)
+    })
+    .unwrap_or_else(|| text.into());
+  // Reading the target accessibility tree can be slow. Revalidate after the read, before touching the clipboard again.
+  if target::validate(t) != Validation::Valid || target::foreground_relative_to(t) != Foreground::Target {
+    return Delivered::Copied(CopyReason::SwitchedApp);
   }
-  restore_clipboard_later(app.clone(), text.to_string(), previous);
+  if tab_at_start.is_some() && target::tab_changed(tab_at_start.as_ref(), target::selected_tab(t.hwnd).as_ref()) {
+    return Delivered::Copied(CopyReason::TabChanged);
+  }
+  if context
+    .as_ref()
+    .is_some_and(|c| !target::cursor_field_matches(&c.focus_id))
+  {
+    return Delivered::Copied(CopyReason::FocusChanged);
+  }
+  if insertion != text && !write_clipboard(app, &insertion) {
+    return Delivered::Failed;
+  }
+  std::thread::sleep(Duration::from_millis(40));
+  let fallback = if target::foreground_relative_to(t) != Foreground::Target {
+    Some(CopyReason::SwitchedApp)
+  } else if !keys::send_paste(t) {
+    Some(CopyReason::KeystrokeFailed)
+  } else {
+    None
+  };
+  if let Some(reason) = fallback {
+    if insertion != text
+      && app.clipboard().read_text().ok().as_deref() == Some(insertion.as_str())
+      && !write_clipboard(app, text)
+    {
+      return Delivered::Failed;
+    }
+    return Delivered::Copied(reason);
+  }
+  restore_clipboard_later(app.clone(), insertion, previous);
   Delivered::Pasted
 }
 
@@ -328,6 +401,8 @@ mod tests {
       CopyReason::FocusFailed,
       CopyReason::KeystrokeFailed,
       CopyReason::TabChanged,
+      CopyReason::FocusChanged,
+      CopyReason::ModifiersHeld,
     ] {
       assert!(r.notice().is_some(), "{r:?}");
     }

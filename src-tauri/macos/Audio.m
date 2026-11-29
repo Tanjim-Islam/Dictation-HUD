@@ -1,5 +1,4 @@
 #import <AppKit/AppKit.h>
-#import <QuartzCore/QuartzCore.h>
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
@@ -21,6 +20,34 @@ uint64_t dh_available_memory(void) {
     kern_return_t result = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm, &count);
     mach_port_deallocate(mach_task_self(), host);
     return result == KERN_SUCCESS ? ((uint64_t)vm.free_count + vm.inactive_count) * vm_kernel_page_size : 0;
+}
+
+// A full-duplex output device also has a microphone. Expose only its playback as an input.
+OSStatus dh_open_output_tap(const char *outputUID, const char *aggregateUID, AudioObjectID *tap, AudioObjectID *device) {
+    @autoreleasepool {
+        CATapDescription *desc = [[CATapDescription alloc] initExcludingProcesses:@[]
+            andDeviceUID:[NSString stringWithUTF8String:outputUID] withStream:0];
+        desc.privateTap = YES;
+        desc.muteBehavior = CATapUnmuted;
+        desc.name = @"Dictation HUD echo reference";
+        OSStatus status = AudioHardwareCreateProcessTap(desc, tap);
+        if (status != noErr) return status;
+        NSDictionary *properties = @{
+            @kAudioAggregateDeviceNameKey: desc.name,
+            @kAudioAggregateDeviceUIDKey: [NSString stringWithUTF8String:aggregateUID],
+            @kAudioAggregateDeviceIsPrivateKey: @YES,
+            @kAudioAggregateDeviceTapAutoStartKey: @YES,
+            @kAudioAggregateDeviceTapListKey: @[@{@kAudioSubTapUIDKey: desc.UUID.UUIDString,
+                                                   @kAudioSubTapDriftCompensationKey: @YES}]
+        };
+        status = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)properties, device);
+        if (status != noErr) AudioHardwareDestroyProcessTap(*tap);
+        return status;
+    }
+}
+void dh_close_output_tap(AudioObjectID tap, AudioObjectID device) {
+    AudioHardwareDestroyAggregateDevice(device);
+    AudioHardwareDestroyProcessTap(tap);
 }
 
 static dispatch_queue_t queue(void) {
@@ -133,56 +160,24 @@ void dh_place(void *ptr, bool anchored, int x, int y, int edge, double banner, d
     [window orderFrontRegardless];
 }
 
-@interface NSWindow (DictationHUDCorners)
-- (void)dh_updateMainCorners:(NSNotification *)notification;
-@end
+// WebKit delivers DOM events across processes. By the time the toolbar asks AppKit
+// to drag, NSApp.currentEvent can already be an unrelated event.
+static NSEvent *toolbarMouseDown;
 
-@implementation NSWindow (DictationHUDCorners)
-- (void)dh_updateMainCorners:(NSNotification *)notification {
-    BOOL fillsScreen = (self.styleMask & NSWindowStyleMaskFullScreen) ||
-        (self.screen && NSEqualRects(self.frame, self.screen.visibleFrame));
-    CGFloat radius = fillsScreen ? 0 : 8;
-    CALayer *layer = self.contentView.layer;
-    if (layer.cornerRadius == radius && layer.masksToBounds) return;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    layer.cornerRadius = radius;
-    layer.masksToBounds = YES;
-    [CATransaction commit];
-    [self invalidateShadow];
-}
-@end
-
-void dh_configure_main_corners(void *ptr) {
-    NSWindow *window = (__bridge NSWindow *)ptr;
-    window.opaque = NO;
-    window.backgroundColor = NSColor.clearColor;
-    window.contentView.wantsLayer = YES;
-    [window dh_updateMainCorners:nil];
-    for (NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidMoveNotification, NSWindowDidChangeScreenNotification,
-                                      NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification]) {
-        [NSNotificationCenter.defaultCenter addObserver:window selector:@selector(dh_updateMainCorners:)
-                                                   name:name object:window];
-    }
+void dh_track_toolbar_clicks(void *ptr) {
+    __weak NSWindow *window = (__bridge NSWindow *)ptr;
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp
+                                          handler:^NSEvent *(NSEvent *event) {
+        toolbarMouseDown = event.type == NSEventTypeLeftMouseDown && event.window == window ? event : nil;
+        return event;
+    }];
 }
 
-// Tao's zoom query temporarily adds a title bar and can shrink a borderless window.
-void dh_toggle_main_zoom(void *ptr) {
+void dh_drag_main_toolbar(void *ptr) {
     NSWindow *window = (__bridge NSWindow *)ptr;
-    NSScreen *screen = window.screen;
-    if (!screen) return;
-    static NSRect restoreFrame;
-    NSRect work = screen.visibleFrame;
-    if (NSEqualRects(window.frame, work)) {
-        NSRect frame = restoreFrame;
-        if (NSIsEmptyRect(frame)) {
-            frame = NSInsetRect(work, MAX(0, (NSWidth(work) - window.minSize.width) / 4),
-                                     MAX(0, (NSHeight(work) - window.minSize.height) / 4));
-        }
-        if (!NSIntersectsRect(frame, work)) frame = [window constrainFrameRect:frame toScreen:screen];
-        [window setFrame:frame display:YES];
-    } else {
-        restoreFrame = window.frame;
-        [window setFrame:work display:YES];
+    NSEvent *event = toolbarMouseDown;
+    toolbarMouseDown = nil;
+    if (event && event.window == window) {
+        [window performWindowDragWithEvent:event];
     }
 }

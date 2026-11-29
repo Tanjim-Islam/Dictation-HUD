@@ -25,6 +25,12 @@ impl std::fmt::Display for CredentialError {
 /// Minimal secret store interface so logic can be tested without the OS store.
 pub trait SecretStore: Send + Sync {
   fn get(&self, name: &str) -> Option<String>;
+  fn read(&self, name: &str) -> Result<Option<String>, CredentialError> {
+    Ok(self.get(name))
+  }
+  fn read_for_edit(&self, name: &str) -> Result<Option<String>, CredentialError> {
+    self.read(name)
+  }
   fn set(&self, name: &str, secret: &str) -> Result<(), CredentialError>;
   fn delete(&self, name: &str) -> Result<(), CredentialError>;
 }
@@ -32,12 +38,16 @@ pub trait SecretStore: Send + Sync {
 /// Native credentials. macOS groups the keys under one Keychain access decision.
 pub struct OsSecretStore {
   service: String,
+  #[cfg(target_os = "macos")]
+  cached_keys: Mutex<Option<HashMap<String, String>>>,
 }
 
 impl OsSecretStore {
   pub fn new(service: impl Into<String>) -> Self {
     Self {
       service: service.into(),
+      #[cfg(target_os = "macos")]
+      cached_keys: Mutex::new(None),
     }
   }
 
@@ -76,10 +86,13 @@ impl OsSecretStore {
   fn update_mac_key(&self, name: &str, value: Option<&str>) -> Result<(), CredentialError> {
     static WRITER: Mutex<()> = Mutex::new(());
     let _lock = WRITER.lock().unwrap();
+    let mut cache = self.cached_keys.lock().unwrap_or_else(|e| e.into_inner());
+    *cache = None;
     let (entry, mut keys) = self.mac_keys()?;
     if let Some(secret) = value {
       keys.insert(name.to_owned(), secret.to_owned());
     } else if keys.remove(name).is_none() {
+      *cache = Some(keys);
       return Ok(());
     }
     if keys.is_empty() {
@@ -94,6 +107,7 @@ impl OsSecretStore {
     }
     let (_, saved) = self.mac_keys()?;
     if saved.get(name).map(String::as_str) == value {
+      *cache = Some(saved);
       Ok(())
     } else {
       Err(CredentialError::Verify)
@@ -104,7 +118,30 @@ impl OsSecretStore {
 #[cfg(target_os = "macos")]
 impl SecretStore for OsSecretStore {
   fn get(&self, name: &str) -> Option<String> {
-    self.mac_keys().ok()?.1.remove(name).filter(|v| !v.is_empty())
+    self.read(name).ok().flatten()
+  }
+  fn read(&self, name: &str) -> Result<Option<String>, CredentialError> {
+    // One access decision serves the provider pool and its status refreshes for this launch.
+    let mut cache = self.cached_keys.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.is_none() {
+      *cache = Some(self.mac_keys()?.1);
+    }
+    Ok(
+      cache
+        .as_ref()
+        .and_then(|keys| keys.get(name))
+        .filter(|v| !v.is_empty())
+        .cloned(),
+    )
+  }
+  fn read_for_edit(&self, name: &str) -> Result<Option<String>, CredentialError> {
+    // Reconcile external Keychain edits before deciding whether a write is needed.
+    let mut cache = self.cached_keys.lock().unwrap_or_else(|e| e.into_inner());
+    *cache = None;
+    let (_, keys) = self.mac_keys()?;
+    let value = keys.get(name).filter(|v| !v.is_empty()).cloned();
+    *cache = Some(keys);
+    Ok(value)
   }
   fn set(&self, name: &str, secret: &str) -> Result<(), CredentialError> {
     self.update_mac_key(name, Some(secret))
@@ -117,7 +154,14 @@ impl SecretStore for OsSecretStore {
 #[cfg(not(target_os = "macos"))]
 impl SecretStore for OsSecretStore {
   fn get(&self, name: &str) -> Option<String> {
-    self.entry(name).ok()?.get_password().ok().filter(|s| !s.is_empty())
+    self.read(name).ok().flatten()
+  }
+  fn read(&self, name: &str) -> Result<Option<String>, CredentialError> {
+    match self.entry(name)?.get_password() {
+      Ok(s) => Ok(Some(s).filter(|s| !s.is_empty())),
+      Err(keyring::Error::NoEntry) => Ok(None),
+      Err(e) => Err(CredentialError::Store(error_kind(&e))),
+    }
   }
 
   fn set(&self, name: &str, secret: &str) -> Result<(), CredentialError> {
@@ -162,18 +206,13 @@ impl SecretStore for MemorySecretStore {
 pub mod names {
   pub const DEEPGRAM: &str = "deepgram";
   pub const OPENROUTER: &str = "openrouter";
-  pub const MEGALLM: &str = "megallm";
   pub fn elevenlabs(key_id: &str) -> String {
     format!("elevenlabs:{key_id}")
   }
 }
 
 /// Legacy plaintext store keys (Tauri Store `prefs.json`) and their secure names.
-pub const LEGACY_KEYS: &[(&str, &str)] = &[
-  ("deepgram_key", names::DEEPGRAM),
-  ("openrouter_key", names::OPENROUTER),
-  ("megallm_key", names::MEGALLM),
-];
+pub const LEGACY_KEYS: &[(&str, &str)] = &[("deepgram_key", names::DEEPGRAM), ("openrouter_key", names::OPENROUTER)];
 pub const LEGACY_ELEVENLABS_KEY: &str = "elevenlabs_key";
 
 /// Moves one legacy plaintext secret into the secure store. Order matters: write secure, verify
@@ -237,6 +276,18 @@ mod tests {
   fn errors_do_not_contain_secrets() {
     let e = CredentialError::Store("platform failure".into()).to_string();
     assert!(!e.contains("abc"));
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn explicit_edit_refreshes_the_launch_cache_after_an_external_keychain_removal() {
+    let service = format!("{SERVICE}.test-{}", uuid::Uuid::new_v4());
+    let app = OsSecretStore::new(&service);
+    app.set("fixture", "test-only").unwrap();
+    assert!(app.get("fixture").is_some());
+    OsSecretStore::new(&service).delete("fixture").unwrap();
+    assert_eq!(app.read_for_edit("fixture").unwrap(), None);
+    assert_eq!(app.get("fixture"), None);
   }
 
   /// Exercises the real Windows Credential Manager with an isolated test service name and

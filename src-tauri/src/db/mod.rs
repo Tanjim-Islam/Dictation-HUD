@@ -4,10 +4,12 @@
 //! inside audio callbacks. Schema changes are ordered migrations tracked by `user_version`.
 
 pub mod audio;
+pub mod drafts;
 pub mod history;
 pub mod insights;
 pub mod lexicon;
 pub mod sessions;
+pub mod versions;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -114,6 +116,45 @@ const MIGRATIONS: &[&str] = &[
   );
   CREATE UNIQUE INDEX snippets_trigger ON snippets(lower(trigger));
   "#,
+  // v6: immutable transcript choices and durable, multi-recording drafts.
+  r#"
+  CREATE TABLE transcript_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    attempt_id INTEGER REFERENCES attempts(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    raw_text TEXT NOT NULL,
+    formatted_text TEXT NOT NULL,
+    final_text TEXT NOT NULL,
+    refine_provider TEXT,
+    refine_model TEXT,
+    refine_status TEXT NOT NULL
+  );
+  CREATE INDEX versions_session ON transcript_versions(session_id);
+  ALTER TABLE sessions ADD COLUMN selected_version_id INTEGER REFERENCES transcript_versions(id) ON DELETE SET NULL;
+  INSERT INTO transcript_versions (session_id, attempt_id, kind, created_at, raw_text, formatted_text, final_text,
+                                  refine_provider, refine_model, refine_status)
+    SELECT id, (SELECT id FROM attempts WHERE session_id = sessions.id AND status = 'ok' ORDER BY id DESC LIMIT 1),
+           'saved', COALESCE(ended_at, created_at), COALESCE(raw_text, final_text),
+           COALESCE(formatted_text, raw_text, final_text), final_text, refine_provider, refine_model, COALESCE(refine_status, 'off')
+    FROM sessions WHERE final_text IS NOT NULL AND trim(final_text) != '';
+  UPDATE sessions SET selected_version_id = (SELECT id FROM transcript_versions WHERE session_id = sessions.id);
+  CREATE TABLE drafts (
+    id TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    revision INTEGER NOT NULL DEFAULT 0,
+    text TEXT NOT NULL DEFAULT ''
+  );
+  CREATE UNIQUE INDEX one_active_draft ON drafts(active) WHERE active = 1;
+  CREATE TABLE draft_parts (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
+    appended INTEGER NOT NULL DEFAULT 0
+  );
+  "#,
 ];
 
 pub struct Db {
@@ -170,6 +211,54 @@ pub fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn v5_history_upgrades_without_changing_text_or_attempts() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+    for sql in &MIGRATIONS[..5] {
+      conn.execute_batch(sql).unwrap();
+    }
+    conn
+      .execute_batch(
+        "PRAGMA user_version = 5;
+      INSERT INTO sessions (id,created_at,trigger,status,provider,model,language,raw_text,formatted_text,final_text)
+      VALUES ('old',1,'hotkey','completed','deepgram','nova-3','en','raw','formatted','final');
+      INSERT INTO attempts (session_id,kind,provider,model,language,started_at,status,text)
+      VALUES ('old','live','deepgram','nova-3','en',1,'ok','raw');",
+      )
+      .unwrap();
+    migrate(&conn).unwrap();
+    migrate(&conn).unwrap();
+    let row: (String, String, String, i64) = conn
+      .query_row(
+        "SELECT raw_text,formatted_text,final_text,selected_version_id FROM sessions WHERE id='old'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+      )
+      .unwrap();
+    assert_eq!((&*row.0, &*row.1, &*row.2), ("raw", "formatted", "final"));
+    let version: (String, String, String, i64) = conn
+      .query_row(
+        "SELECT raw_text,formatted_text,final_text,attempt_id FROM transcript_versions WHERE id=?1",
+        [row.3],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+      )
+      .unwrap();
+    assert_eq!((&*version.0, &*version.1, &*version.2), ("raw", "formatted", "final"));
+    assert_eq!(
+      conn
+        .query_row("SELECT count(*) FROM transcript_versions", [], |r| r.get::<_, i64>(0))
+        .unwrap(),
+      1
+    );
+    assert_eq!(
+      conn
+        .query_row("SELECT count(*) FROM attempts", [], |r| r.get::<_, i64>(0))
+        .unwrap(),
+      1
+    );
+  }
 
   #[test]
   fn migrations_apply_once_and_are_idempotent() {

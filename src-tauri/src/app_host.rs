@@ -147,13 +147,18 @@ impl TauriHost {
 
 impl Host for TauriHost {
   fn publish(&self, snapshot: &Snapshot) {
+    let mut snapshot = snapshot.clone();
+    snapshot.is_draft = snapshot
+      .session_id
+      .as_deref()
+      .is_some_and(|id| self.db().draft_for_session(id).ok().flatten().is_some());
     let anchor = snapshot.session_id.as_deref().and_then(|sid| {
       let id = uuid::Uuid::parse_str(sid).ok()?;
       self.targets.lock().unwrap().get(&id).cloned().flatten().map(|t| t.hwnd)
     });
     self.recording_changed(snapshot.phase);
     flowbar::present(&self.app, snapshot.phase, anchor, snapshot.error.as_deref());
-    let _ = self.app.emit(SNAPSHOT_EVENT, snapshot);
+    let _ = self.app.emit(SNAPSHOT_EVENT, &snapshot);
   }
 
   fn created(&self, id: SessionId, trigger: Trigger) {
@@ -287,7 +292,7 @@ impl Host for TauriHost {
     }
     // Load a local refinement model while the user is still speaking.
     if s.ai_refine {
-      if let Some(local) = refine::provider(&s.ai_provider).local {
+      if let Some(local) = refine::provider(&s.ai_provider).and_then(|p| p.local) {
         let model = s.refine_model().to_string();
         if !model.is_empty() {
           tauri::async_runtime::spawn(crate::local_llm::server::warm_up(local, model));
@@ -344,8 +349,7 @@ impl Host for TauriHost {
         Some(o) => {
           // Persist every stage before delivery starts.
           let db = app.state::<Db>();
-          db_warn("count_uses", db.count_uses(&o.corrections, &o.snippets));
-          db_warn(
+          let saved = db_warn(
             "save_processing",
             db.save_processing(
               &sid,
@@ -359,7 +363,19 @@ impl Host for TauriHost {
               },
             ),
           );
-          Processed::Text(o.final_text.clone())
+          if saved == Some(false) {
+            return; // The session ended while refinement was running.
+          }
+          if saved.is_some() {
+            db_warn("count_uses", db.count_uses(&o.corrections, &o.snippets));
+            Processed::Text(o.final_text.clone())
+          } else {
+            flowbar::notice(
+              &app,
+              "Could not save the transcript. Recover the recording from History.",
+            );
+            Processed::Failed
+          }
         }
       };
       session.send(Input::Processed(id, result)).await;
@@ -367,6 +383,19 @@ impl Host for TauriHost {
   }
 
   fn deliver(&self, id: SessionId, text: String, session: &SessionHandle) {
+    // Only the actor's accepted delivery appends a draft chunk, never cancelled processing.
+    match self.db().append_draft_session(&id.to_string()) {
+      Ok(true) => {
+        flowbar::notice(&self.app, "Draft saved. Use your dictation shortcut to continue.");
+        session.try_send(Input::Delivered(id, DeliveryOutcome::Draft));
+        return;
+      }
+      Err(_) => {
+        session.try_send(Input::Delivered(id, DeliveryOutcome::Failed));
+        return;
+      }
+      Ok(false) => {}
+    }
     let app = self.app.clone();
     let session = session.clone();
     let target = self.targets.lock().unwrap().get(&id).cloned().flatten();
@@ -379,7 +408,7 @@ impl Host for TauriHost {
       let tab = focus.as_ref().and_then(|f| f.tab.clone());
       let pasted_text = text.clone();
       let result = tauri::async_runtime::spawn_blocking(move || {
-        delivery::deliver(&reasons_app, &text, target.as_ref(), tab, auto_paste)
+        delivery::deliver_with_options(&reasons_app, &text, target.as_ref(), tab, auto_paste, s.smart_paste)
       })
       .await
       .unwrap_or(Delivered::Failed);
@@ -421,6 +450,7 @@ impl Host for TauriHost {
           DeliveryOutcome::Pasted => "pasted",
           DeliveryOutcome::Copied => "copied",
           DeliveryOutcome::Failed => "failed",
+          DeliveryOutcome::Draft => "draft",
         }),
       ),
       Outcome::NoSpeech => (sessions::status::NO_SPEECH, None, None),
@@ -458,6 +488,7 @@ impl Host for TauriHost {
       ),
     );
     let _ = self.app.emit(HISTORY_EVENT, ());
+    let _ = self.app.emit(crate::drafts::DRAFT_EVENT, ());
   }
 }
 
@@ -591,9 +622,17 @@ pub async fn process_text_with(
   if (!s.ai_refine && !force_refine) || !prepared.has_prose() {
     return Some(off(formatted));
   }
-  let p = refine::provider(&s.ai_provider);
+  let Some(p) = refine::provider(&s.ai_provider) else {
+    return Some(off(formatted));
+  };
   let model = s.refine_model().to_string();
-  let key = app.state::<Services>().refine_key(p);
+  let services = app.state::<Services>();
+  let key = if p.id == "custom" {
+    s.custom_refinement
+      .key(crate::custom::Operation::Refinement, services.secrets.as_ref())
+  } else {
+    Ok(services.refine_key(p))
+  };
   let req = refine::Request {
     text: &prepared.text,
     vocabulary: &lex.vocabulary,
@@ -607,16 +646,11 @@ pub async fn process_text_with(
       refine::LIVE_TIMEOUT
     },
   };
-  let (final_text, refine_status) = match refine::refine(p, key, &model, &req).await {
-    Ok(refined) => match textproc::finish(&refined, &prepared.expansions) {
-      Ok(text) => (text, "ok"),
-      Err(_) => {
-        tracing::warn!("refinement altered a snippet placeholder; using formatted text");
-        (formatted.clone(), "failed")
-      }
-    },
-    Err(_) => (formatted.clone(), "failed"),
+  let result = match key {
+    Ok(key) => refine::refine(p, key, &model, &req, Some(&s.custom_refinement)).await,
+    Err(_) => Err(refine::RefineError::NotConfigured),
   };
+  let (final_text, refine_status) = refine::finish(result, &prepared.expansions, &formatted);
   Some(ProcessOutput {
     formatted,
     final_text,

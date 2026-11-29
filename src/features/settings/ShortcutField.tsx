@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { Keyboard } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { api, errorMessage } from '@/lib/api';
+import { api, errorMessage, type ShortcutAction } from '@/lib/api';
 import { displayKey, eventToKeyArray } from '@/lib/shortcut';
 
 export function Keycaps({ combo }: { combo: string }) {
@@ -11,7 +11,10 @@ export function Keycaps({ combo }: { combo: string }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       {keys.map((k) => (
-        <kbd key={k} className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-border bg-card px-1.5 font-sans text-xs font-medium text-ink shadow-[0_1px_0_rgb(0_0_0/0.06)]">
+        <kbd
+          key={k}
+          className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-border bg-card px-1.5 font-sans text-xs font-medium text-ink shadow-[0_1px_0_rgb(0_0_0/0.06)]"
+        >
           {displayKey(k)}
         </kbd>
       ))}
@@ -21,15 +24,18 @@ export function Keycaps({ combo }: { combo: string }) {
 
 /** Shows the current shortcut and records a new one. Rust registers it and saves it only if
  * registration succeeds. */
-export function ShortcutField() {
+export function ShortcutField({ action = 'dictate' }: { action?: ShortcutAction }) {
   const [combo, setCombo] = useState('');
   const [open, setOpen] = useState(false);
   const [captured, setCaptured] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    api.getHotkey().then(setCombo).catch(() => {});
-  }, []);
+    api
+      .getShortcut(action)
+      .then(setCombo)
+      .catch(() => {});
+  }, [action]);
 
   useEffect(() => {
     if (!open) return;
@@ -49,13 +55,16 @@ export function ShortcutField() {
   }, [open]);
 
   const modifiers = new Set(['Ctrl', 'Shift', 'Alt', 'Cmd']);
-  const valid = captured.length >= 2 && captured.some((k) => modifiers.has(k)) && !modifiers.has(captured[captured.length - 1]);
+  const valid =
+    captured.length >= 2 &&
+    captured.some((k) => modifiers.has(k)) &&
+    !modifiers.has(captured[captured.length - 1]);
 
   async function save() {
     const next = captured.join('+');
     setSaving(true);
     try {
-      await api.setHotkey(next);
+      await api.setShortcut(action, next);
       setCombo(next);
       setOpen(false);
       toast.success('Shortcut updated');
@@ -77,7 +86,9 @@ export function ShortcutField() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="w-[min(420px,calc(100vw-48px))]">
           <DialogTitle>Change shortcut</DialogTitle>
-          <DialogDescription>Press the keys you want to use. Use at least one modifier, like Ctrl or Alt.</DialogDescription>
+          <DialogDescription>
+            Press the keys you want to use. Use at least one modifier, like Ctrl or Alt.
+          </DialogDescription>
           <div className="mt-5 flex h-20 items-center justify-center rounded-xl border border-dashed border-track bg-surface">
             {captured.length ? (
               <Keycaps combo={captured.join('+')} />

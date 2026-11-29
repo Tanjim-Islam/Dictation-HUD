@@ -92,6 +92,10 @@ fn models_root(app: &AppHandle) -> PathBuf {
 
 /// Development builds may fall back to `.env`; release builds never read it.
 pub fn dev_env(var: &str) -> Option<String> {
+  #[cfg(all(debug_assertions, feature = "test-helpers"))]
+  if test_mode() {
+    return None;
+  }
   if !cfg!(debug_assertions) {
     return None;
   }
@@ -100,6 +104,12 @@ pub fn dev_env(var: &str) -> Option<String> {
     .ok()
     .map(|s| s.trim().to_string())
     .filter(|s| !s.is_empty())
+}
+
+/// Native workflow tests must use a separate identifier, synthetic audio, and no real keys.
+#[cfg(all(debug_assertions, feature = "test-helpers"))]
+fn test_mode() -> bool {
+  std::env::var("DICTATION_TEST_MODE").as_deref() == Ok("1")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -136,6 +146,10 @@ impl PoolStorage for StorePoolStorage {
 /// Finder launches have no project working directory. A packaged app can explicitly import a
 /// local dotenv file once. Development launches also discover the repository's .env.
 fn import_provider_env(app: &AppHandle, store: &dyn SecretStore, pool: &ElevenLabsPool) -> Result<(), String> {
+  #[cfg(all(debug_assertions, feature = "test-helpers"))]
+  if test_mode() {
+    return Ok(());
+  }
   use sha2::{Digest, Sha256};
   let mut args = std::env::args_os();
   let explicit = args.any(|a| a == "--import-provider-env");
@@ -169,7 +183,6 @@ fn import_provider_env(app: &AppHandle, store: &dyn SecretStore, pool: &ElevenLa
       let secure = match name.as_str() {
         "DEEPGRAM_API_KEY" => Some(names::DEEPGRAM),
         "OPENROUTER_API_KEY" => Some(names::OPENROUTER),
-        "MEGALLM_API_KEY" => Some(names::MEGALLM),
         "ELEVENLABS_API_KEY" => {
           numbered.push((0, value.trim()));
           None
@@ -219,6 +232,20 @@ fn import_provider_env(app: &AppHandle, store: &dyn SecretStore, pool: &ElevenLa
 impl Services {
   pub fn init(app: &AppHandle) -> Self {
     let secrets: Arc<dyn SecretStore> = Arc::new(OsSecretStore::new(&app.config().identifier));
+    #[cfg(all(debug_assertions, feature = "test-helpers"))]
+    let secrets: Arc<dyn SecretStore> = if test_mode() {
+      assert!(
+        app.config().identifier.ends_with(".qa"),
+        "Native tests require an isolated .qa application identifier"
+      );
+      assert!(
+        std::env::var_os("DICTATION_TEST_AUDIO").is_some(),
+        "Native tests require synthetic audio"
+      );
+      Arc::new(credentials::MemorySecretStore::default())
+    } else {
+      secrets
+    };
     let pool = Arc::new(
       ElevenLabsPool::new(
         secrets.clone(),
@@ -243,6 +270,26 @@ impl Services {
       dg_secrets.get(names::DEEPGRAM).or_else(|| dev_env("DEEPGRAM_API_KEY"))
     }))));
     registry.register(Arc::new(ElevenLabs::new(pool.clone())));
+    let settings_app = app.clone();
+    let custom_secrets = secrets.clone();
+    registry.register_factory("custom".into(), move || {
+      Arc::new(crate::providers::custom::CustomSpeech {
+        config: crate::settings::load(&settings_app).custom_speech,
+        secrets: custom_secrets.clone(),
+      })
+    });
+    #[cfg(all(debug_assertions, feature = "test-helpers"))]
+    if test_mode() {
+      use crate::providers::mock::{MockAdapter, MockBehavior};
+      registry.register(Arc::new(MockAdapter::new(
+        "deepgram",
+        MockBehavior::Transcribe(vec!["please send the quarterly report to city bank".into()]),
+      )));
+      registry.register(Arc::new(MockAdapter::new(
+        "elevenlabs",
+        MockBehavior::Transcribe(vec!["please send the monthly report to city bank".into()]),
+      )));
+    }
 
     let models = ModelsDir::new(models_root(app), default_hf_hub(|k| std::env::var(k).ok()));
     let removed = models_for(&models, &crate::settings::load(app)).cleanup_parts();

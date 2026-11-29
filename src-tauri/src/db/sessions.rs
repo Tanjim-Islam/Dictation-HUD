@@ -105,7 +105,9 @@ fn word_count(text: &str) -> i64 {
 
 impl Db {
   pub fn create_session(&self, s: &NewSession<'_>) -> rusqlite::Result<()> {
-    self.conn().execute(
+    let conn = self.conn();
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
       "INSERT INTO sessions (id, created_at, trigger, status, provider, model, language, retry_of)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
       params![
@@ -119,7 +121,8 @@ impl Db {
         s.retry_of
       ],
     )?;
-    Ok(())
+    super::drafts::attach(&tx, s.id)?;
+    tx.commit()
   }
 
   pub fn start_attempt(
@@ -183,11 +186,13 @@ impl Db {
 
   /// Stores the transcript at every stage. Called before delivery so a crash during delivery
   /// never loses the final text.
-  pub fn save_processing(&self, session_id: &str, p: &Processing<'_>) -> rusqlite::Result<()> {
-    self.conn().execute(
+  pub fn save_processing(&self, session_id: &str, p: &Processing<'_>) -> rusqlite::Result<bool> {
+    let conn = self.conn();
+    let tx = conn.unchecked_transaction()?;
+    let updated = tx.execute(
       "UPDATE sessions SET raw_text = ?2, formatted_text = ?3, final_text = ?4, refine_provider = ?5,
          refine_model = ?6, refine_status = ?7, word_count = ?8, delivery_status = 'pending'
-       WHERE id = ?1",
+       WHERE id = ?1 AND status = 'in_progress'",
       params![
         session_id,
         p.raw_text,
@@ -199,7 +204,33 @@ impl Db {
         word_count(p.final_text)
       ],
     )?;
-    Ok(())
+    if updated == 0 {
+      return Ok(false);
+    }
+    let attempt = tx
+      .query_row(
+        "SELECT id FROM attempts WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
+        [session_id],
+        |r| r.get(0),
+      )
+      .optional()?;
+    super::versions::insert(
+      &tx,
+      session_id,
+      attempt,
+      "live",
+      &super::history::TextUpdate {
+        raw_text: p.raw_text,
+        formatted_text: p.formatted_text,
+        final_text: p.final_text,
+        refine_provider: p.refine_provider,
+        refine_model: p.refine_model,
+        refine_status: p.refine_status,
+      },
+      true,
+    )?;
+    tx.commit()?;
+    Ok(true)
   }
 
   pub fn set_target(&self, session_id: &str, app: &str, title: &str, process: &str) -> rusqlite::Result<()> {

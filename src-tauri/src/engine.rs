@@ -242,6 +242,7 @@ async fn run(
         Some((sid, ev)) if sid == id => match ev {
           SttEvent::Connected => report(&session, id, EngineEvent::Connected).await,
           SttEvent::Reconnecting => report(&session, id, EngineEvent::Reconnecting).await,
+          SttEvent::BatchProcessing => report(&session, id, EngineEvent::BatchProcessing).await,
           SttEvent::Interim(t) => report(&session, id, EngineEvent::Interim(t)).await,
           SttEvent::Final(t) => report(&session, id, EngineEvent::Final(t)).await,
           SttEvent::Finalized => {

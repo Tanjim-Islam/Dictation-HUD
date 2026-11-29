@@ -13,6 +13,8 @@ extern "C" {
   fn dh_focus(token: isize) -> *mut c_char;
   fn dh_tab(token: isize) -> *mut c_char;
   fn dh_text(limit: usize, before_caret: bool, window: isize, field: isize) -> *mut c_char;
+  fn dh_cursor(window: isize, field: isize) -> *mut c_char;
+  fn dh_cursor_matches(field: isize) -> bool;
   fn dh_modifiers() -> bool;
   fn dh_paste(token: isize, field: isize) -> bool;
   fn dh_request_access();
@@ -73,11 +75,18 @@ pub fn context_before_caret(window: isize, focus: &FocusSnapshot, max: usize) ->
   let field = *focus.runtime_id.first()? as isize;
   decode::<(Vec<i32>, String)>(unsafe { dh_text(max, true, window, field) }).map(|(_, text)| text)
 }
-pub fn wait_modifiers_released(timeout: Duration) {
+pub fn cursor_context(t: &Target) -> Option<crate::insertion::CursorContext> {
+  decode(unsafe { dh_cursor(t.hwnd, t.focus_hwnd) })
+}
+pub fn cursor_field_matches(id: &[i32]) -> bool {
+  matches!(id, [field] if unsafe { dh_cursor_matches(*field as isize) })
+}
+pub fn wait_modifiers_released(timeout: Duration) -> bool {
   let start = Instant::now();
   while unsafe { dh_modifiers() } && start.elapsed() < timeout {
     std::thread::sleep(Duration::from_millis(10));
   }
+  !unsafe { dh_modifiers() }
 }
 pub fn send_paste(target: &Target) -> bool {
   unsafe { dh_paste(target.hwnd, target.focus_hwnd) }

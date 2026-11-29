@@ -27,7 +27,12 @@ export function dayLabel(ms: number, now = Date.now()) {
   if (diff === 1) return 'Yesterday';
   const d = new Date(ms);
   const sameYear = d.getFullYear() === new Date(now).getFullYear();
-  return d.toLocaleDateString('en-US', sameYear ? { weekday: 'long', month: 'long', day: 'numeric' } : { month: 'long', day: 'numeric', year: 'numeric' });
+  return d.toLocaleDateString(
+    'en-US',
+    sameYear
+      ? { weekday: 'long', month: 'long', day: 'numeric' }
+      : { month: 'long', day: 'numeric', year: 'numeric' }
+  );
 }
 
 export function fullDate(ms: number) {
@@ -56,7 +61,9 @@ export function hasAudio(item: HistoryItem) {
 }
 
 export function needsAttention(item: HistoryItem) {
-  return item.status === 'interrupted' || item.status === 'failed' || item.delivery_status === 'failed';
+  return (
+    item.status === 'interrupted' || item.status === 'failed' || item.delivery_status === 'failed'
+  );
 }
 
 const FAILURES: Record<string, string> = {
@@ -105,10 +112,14 @@ const COPY_REASONS: Record<string, string> = {
   focus_failed: 'Copied: the window could not be focused',
   keystroke_failed: 'Copied: the paste keystroke was blocked',
   tab_changed: 'Copied: you switched tabs',
+  focus_changed: 'Copied: the text field changed',
+  modifiers_held: 'Copied: shortcut keys were still held',
 };
 
 export function deliveryLabel(item: HistoryItem) {
   switch (item.delivery_status) {
+    case 'draft':
+      return 'Saved to draft';
     case 'pasted':
       return item.target_app ? `Pasted into ${item.target_app}` : 'Pasted';
     case 'copied':
@@ -128,11 +139,17 @@ export type Tag = { label: string; tone: 'neutral' | 'warning' | 'danger' | 'acc
 
 /** A small status tag for the row, if the session is not a plain success. */
 export function rowTag(item: HistoryItem): Tag | null {
+  if (item.delivery_status === 'draft') return { label: 'Draft recording', tone: 'accent' };
   if (item.recovered_from) return { label: 'Recovered', tone: 'accent' };
   if (item.status === 'interrupted') return { label: 'Interrupted', tone: 'warning' };
   if (item.status === 'failed') return { label: 'Failed', tone: 'danger' };
   if (item.status === 'cancelled') return { label: 'Cancelled', tone: 'neutral' };
   if (item.delivery_status === 'failed') return { label: 'Not delivered', tone: 'danger' };
-  if (item.delivery_status === 'copied' && item.delivery_reason && item.delivery_reason !== 'auto_paste_off') return { label: 'Copied', tone: 'neutral' };
+  if (
+    item.delivery_status === 'copied' &&
+    item.delivery_reason &&
+    item.delivery_reason !== 'auto_paste_off'
+  )
+    return { label: 'Copied', tone: 'neutral' };
   return null;
 }

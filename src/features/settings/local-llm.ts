@@ -3,6 +3,7 @@ import type { LocalLlmState, LocalModel, RefineProvider } from '@/lib/api';
 /** Short hint shown next to a provider in the list; nothing when it is ready. */
 export function providerHint(p: RefineProvider): string | undefined {
   if (p.local) return p.installed ? undefined : 'Not installed';
+  if (p.id === 'custom') return p.configured ? undefined : 'Set up';
   return p.configured ? undefined : 'No key';
 }
 

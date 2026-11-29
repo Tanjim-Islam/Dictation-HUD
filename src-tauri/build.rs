@@ -12,7 +12,7 @@ fn main() {
       .flag("-mmacosx-version-min=14.2")
       .flag("-Ftarget/sparkle")
       .compile("dictation_mac");
-    for framework in ["AppKit", "ApplicationServices", "CoreAudio", "QuartzCore"] {
+    for framework in ["AppKit", "ApplicationServices", "CoreAudio"] {
       println!("cargo:rustc-link-lib=framework={framework}");
     }
   }
@@ -20,15 +20,27 @@ fn main() {
   // capability lists exactly what it may invoke (see capabilities/*.json).
   let commands: &[&str] = &[
     "sparkle_update",
-    "toggle_main_zoom",
+    "drag_main_toolbar",
     "session_intent",
     "session_snapshot",
     "set_hotkey",
     "get_hotkey",
+    "get_shortcut",
+    "set_shortcut",
+    "quick_paste",
+    "drafts_list",
+    "draft_create",
+    "draft_activate",
+    "draft_edit",
+    "draft_delete",
+    "draft_paste",
+    "history_choose_version",
+    "history_fix",
     "set_autostart",
     "get_autostart",
     "get_settings",
     "update_settings",
+    "save_custom_connection",
     "providers_overview",
     "set_provider_key",
     "clear_provider_key",
