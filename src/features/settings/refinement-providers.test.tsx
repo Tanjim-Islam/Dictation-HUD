@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { afterEach, expect, it, vi } from 'vitest';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { installMockBackend } from '@/dev/mockBackend';
 import { api, setInvokeImpl, type CustomOperation } from '@/lib/api';
 import { SettingsProvider } from './SettingsContext';
@@ -19,7 +20,10 @@ it.each(['speech', 'refinement'] as const)('saves a %s endpoint and permits a ke
   const speech = operation === 'speech';
   const save = vi.spyOn(api, 'saveCustomConnection');
   const test = vi.spyOn(api, 'testProvider');
-  render(<SettingsProvider>{speech ? <SpeechSection /> : <RefinementSection />}</SettingsProvider>);
+  render(
+    <SettingsProvider>{speech ? <SpeechSection /> : <RefinementSection />}</SettingsProvider>,
+    { wrapper: TooltipProvider },
+  );
   const trigger = await screen.findByRole('combobox', { name: speech ? 'Speech provider' : 'AI provider' });
   fireEvent.keyDown(trigger, { key: 'ArrowDown' });
   fireEvent.keyDown(await screen.findByRole('option', { name: /^Custom/ }), { key: 'Enter' });
@@ -39,7 +43,7 @@ it.each(['speech', 'refinement'] as const)('saves a %s endpoint and permits a ke
 it('offers the supported services and saves the selected provider', async () => {
   installMockBackend();
   HTMLElement.prototype.scrollIntoView = vi.fn();
-  render(<SettingsProvider><RefinementSection /></SettingsProvider>);
+  render(<SettingsProvider><RefinementSection /></SettingsProvider>, { wrapper: TooltipProvider });
   const trigger = await screen.findByRole('combobox', { name: 'AI provider' });
   fireEvent.keyDown(trigger, { key: 'ArrowDown' });
   const options = await screen.findAllByRole('option');
