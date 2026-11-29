@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-draft-edit"
+description = "Enables the draft_edit command without any pre-configured scope."
+commands.allow = ["draft_edit"]
+
+[[permission]]
+identifier = "deny-draft-edit"
+description = "Denies the draft_edit command without any pre-configured scope."
+commands.deny = ["draft_edit"]

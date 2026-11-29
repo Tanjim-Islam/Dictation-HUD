@@ -7,6 +7,7 @@ export type KeySource = 'saved' | 'dev_env' | 'none';
 export type Settings = {
   version: number;
   auto_paste: boolean;
+  smart_paste: boolean;
   autostart: boolean;
   stt_provider: string;
   deepgram_model: string;
@@ -36,7 +37,9 @@ export type Settings = {
   coding_awareness: boolean;
 };
 
-export type SettingsPatch = Partial<Omit<Settings, 'version' | 'autostart' | 'input_device'>> & { input_device?: string };
+export type SettingsPatch = Partial<Omit<Settings, 'version' | 'autostart' | 'input_device'>> & {
+  input_device?: string;
+};
 
 export type ModelInfo = { id: string; name: string; languages: string[]; keyterms: boolean };
 
@@ -50,25 +53,76 @@ export type SttProvider = {
   key_source: KeySource;
 };
 
-export type RefineProvider = { id: string; name: string; configured: boolean; key_source: KeySource; local: boolean; installed: boolean };
+export type RefineProvider = {
+  id: string;
+  name: string;
+  configured: boolean;
+  key_source: KeySource;
+  local: boolean;
+  installed: boolean;
+};
 
-export type LocalModel = { id: string; name: string; size_bytes: number; usable: boolean; thinking: boolean };
+export type LocalModel = {
+  id: string;
+  name: string;
+  size_bytes: number;
+  usable: boolean;
+  thinking: boolean;
+};
 export type LocalPick = { id: string; name: string; size_bytes: number };
-export type LocalLlmState = 'running' | 'stopped' | 'starting' | 'failed' | 'not_local' | 'not_installed';
-export type LocalLlmStatus = { installed: boolean; state: Exclude<LocalLlmState, 'starting'>; models: LocalModel[]; picks: LocalPick[] };
-export type LlmPullEvent = { provider: string; model: string; pct: number; state: 'downloading' | 'done' | 'failed'; error: string | null };
+export type LocalLlmState =
+  | 'running'
+  | 'stopped'
+  | 'starting'
+  | 'failed'
+  | 'not_local'
+  | 'not_installed';
+export type LocalLlmStatus = {
+  installed: boolean;
+  state: Exclude<LocalLlmState, 'starting'>;
+  models: LocalModel[];
+  picks: LocalPick[];
+};
+export type LlmPullEvent = {
+  provider: string;
+  model: string;
+  pct: number;
+  state: 'downloading' | 'done' | 'failed';
+  error: string | null;
+};
 
 export type LocalSttState = 'installed' | 'linked' | 'missing' | 'downloading' | 'not_installed';
 /** Where downloaded speech models go. `custom` is false for the app's own folder. */
 export type ModelsFolder = { path: string; custom: boolean };
-export type LocalSttModel = { id: string; name: string; size_bytes: number; languages: string[]; state: LocalSttState; pct: number | null; path: string | null };
-export type SttDownloadEvent = { id: string; pct: number; state: 'downloading' | 'done' | 'failed' | 'cancelled'; error: string | null };
+export type LocalSttModel = {
+  id: string;
+  name: string;
+  size_bytes: number;
+  languages: string[];
+  state: LocalSttState;
+  pct: number | null;
+  path: string | null;
+};
+export type SttDownloadEvent = {
+  id: string;
+  pct: number;
+  state: 'downloading' | 'done' | 'failed' | 'cancelled';
+  error: string | null;
+};
 
 export type ProvidersOverview = { stt: SttProvider[]; refine: RefineProvider[] };
 
 export type Theme = 'light' | 'dark' | 'system';
 
-export type KeyStatus = 'unknown' | 'usable' | 'low_credit' | 'invalid' | 'cooldown' | 'error' | 'no_credit_access' | 'refused';
+export type KeyStatus =
+  | 'unknown'
+  | 'usable'
+  | 'low_credit'
+  | 'invalid'
+  | 'cooldown'
+  | 'error'
+  | 'no_credit_access'
+  | 'refused';
 
 export type PoolKey = {
   id: string;
@@ -91,7 +145,13 @@ export type PoolView = {
   last_used_id: string | null;
 };
 
-export type SessionStatus = 'in_progress' | 'completed' | 'cancelled' | 'failed' | 'no_speech' | 'interrupted';
+export type SessionStatus =
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled'
+  | 'failed'
+  | 'no_speech'
+  | 'interrupted';
 
 export type HistoryItem = {
   id: string;
@@ -121,7 +181,12 @@ export type HistoryItem = {
 };
 
 export type HistoryFilter = 'all' | 'needs_attention' | 'with_audio';
-export type HistoryQuery = { search?: string; filter?: HistoryFilter; before?: number; limit?: number };
+export type HistoryQuery = {
+  search?: string;
+  filter?: HistoryFilter;
+  before?: number;
+  limit?: number;
+};
 
 export type AttemptRow = {
   id: number;
@@ -137,8 +202,42 @@ export type AttemptRow = {
   parent_id: number | null;
 };
 
-export type HistoryDetail = HistoryItem & { attempts: AttemptRow[] };
-export type StorageView = { sessions: number; audio_files: number; audio_bytes: number; retention_days: number };
+export type TranscriptVersion = {
+  id: number;
+  attempt_id: number | null;
+  kind: string;
+  created_at: number;
+  raw_text: string;
+  formatted_text: string;
+  final_text: string;
+  refine_status: string;
+  provider: string | null;
+  model: string | null;
+};
+export type TextVariant = 'final' | 'before_ai' | 'raw';
+export type ShortcutAction = 'dictate' | 'paste_last' | 'paste_before_ai';
+export type RetryOptions = { provider: string; model: string; language: string };
+export type Draft = {
+  id: string;
+  created_at: number;
+  updated_at: number;
+  active: boolean;
+  revision: number;
+  text: string;
+  recordings: number;
+};
+export type PasteResult = { pasted: boolean; message: string };
+export type HistoryDetail = HistoryItem & {
+  attempts: AttemptRow[];
+  versions: TranscriptVersion[];
+  selected_version_id: number | null;
+};
+export type StorageView = {
+  sessions: number;
+  audio_files: number;
+  audio_bytes: number;
+  retention_days: number;
+};
 
 export type Term = {
   id: number;
@@ -150,7 +249,13 @@ export type Term = {
   created_at: number;
 };
 export type TermInput = { phrase: string; heard?: string | null };
-export type Snippet = { id: number; trigger: string; expansion: string; uses: number; created_at: number };
+export type Snippet = {
+  id: number;
+  trigger: string;
+  expansion: string;
+  uses: number;
+  created_at: number;
+};
 export type SnippetInput = { trigger: string; expansion: string };
 export type ImportResult = { added: number; skipped: number };
 
@@ -190,13 +295,27 @@ let invokeImpl: InvokeFn = tauriInvoke;
 export function setInvokeImpl(fn: InvokeFn) {
   invokeImpl = fn;
 }
-const invoke = <T>(cmd: string, args?: Record<string, unknown>) => invokeImpl<T>(cmd, args);
+export const invoke = <T>(cmd: string, args?: Record<string, unknown>) => invokeImpl<T>(cmd, args);
 
 export const api = {
+  getShortcut: (action: ShortcutAction) => invoke<string>('get_shortcut', { action }),
+  setShortcut: (action: ShortcutAction, combo: string) =>
+    invoke<void>('set_shortcut', { action, combo }),
+  quickPaste: (variant: TextVariant = 'final') => invoke<PasteResult>('quick_paste', { variant }),
+  drafts: {
+    list: () => invoke<Draft[]>('drafts_list'),
+    create: () => invoke<Draft>('draft_create'),
+    activate: (id: string, active: boolean) => invoke<Draft>('draft_activate', { id, active }),
+    edit: (id: string, revision: number, text: string) =>
+      invoke<Draft>('draft_edit', { id, revision, text }),
+    remove: (id: string, revision: number) => invoke<void>('draft_delete', { id, revision }),
+    paste: (id: string) => invoke<PasteResult>('draft_paste', { id }),
+  },
   getSettings: () => invoke<Settings>('get_settings'),
   updateSettings: (patch: SettingsPatch) => invoke<Settings>('update_settings', { patch }),
   providersOverview: () => invoke<ProvidersOverview>('providers_overview'),
-  setProviderKey: (provider: string, secret: string) => invoke<void>('set_provider_key', { provider, secret }),
+  setProviderKey: (provider: string, secret: string) =>
+    invoke<void>('set_provider_key', { provider, secret }),
   clearProviderKey: (provider: string) => invoke<void>('clear_provider_key', { provider }),
   testProvider: (provider: string) => invoke<TestResult>('test_provider', { provider }),
   listRefineModels: (provider: string) => invoke<string[]>('list_refine_models', { provider }),
@@ -219,7 +338,8 @@ export const api = {
   pool: {
     view: () => invoke<PoolView>('elevenlabs_pool_view'),
     add: (secret: string) => invoke<PoolView>('elevenlabs_pool_add', { secret }),
-    importText: (text: string) => invoke<{ report: ImportReport; view: PoolView }>('elevenlabs_pool_import', { text }),
+    importText: (text: string) =>
+      invoke<{ report: ImportReport; view: PoolView }>('elevenlabs_pool_import', { text }),
     remove: (id: string) => invoke<PoolView>('elevenlabs_pool_remove', { id }),
     clear: () => invoke<PoolView>('elevenlabs_pool_clear'),
     setMulti: (multi: boolean) => invoke<PoolView>('elevenlabs_pool_set_multi', { multi }),
@@ -230,8 +350,14 @@ export const api = {
     list: (query: HistoryQuery) => invoke<HistoryItem[]>('history_list', { query }),
     detail: (id: string) => invoke<HistoryDetail>('history_detail', { id }),
     audio: (id: string) => invoke<ArrayBuffer>('history_audio', { id }),
-    copy: (id: string) => invoke<void>('history_copy', { id }),
-    retry: (id: string) => invoke<HistoryItem>('history_retry', { id }),
+    copy: (id: string, variant: TextVariant = 'final') =>
+      invoke<void>('history_copy', { id, variant }),
+    retry: (id: string, options?: RetryOptions) =>
+      invoke<HistoryItem>('history_retry', { id, options }),
+    chooseVersion: (id: string, versionId: number) =>
+      invoke<void>('history_choose_version', { id, versionId }),
+    fix: (id: string, expected: string, heard: string, replacement: string) =>
+      invoke<void>('history_fix', { id, expected, heard, replacement }),
     recover: (id: string) => invoke<HistoryItem>('history_recover', { id }),
     retryRefinement: (id: string) => invoke<HistoryItem>('history_retry_refinement', { id }),
     exportWav: (id: string) => invoke<string>('history_export_wav', { id }),
@@ -266,8 +392,19 @@ export function onPoolChange(cb: (v: PoolView) => void): Promise<UnlistenFn> {
 }
 
 export function onHistoryChange(cb: () => void): Promise<UnlistenFn> {
-  if (!('__TAURI_INTERNALS__' in window)) return Promise.resolve(() => {});
+  if (!('__TAURI_INTERNALS__' in window)) {
+    window.addEventListener('history://changed', cb);
+    return Promise.resolve(() => window.removeEventListener('history://changed', cb));
+  }
   return listen('history://changed', () => cb());
+}
+
+export function onDraftChange(cb: () => void): Promise<UnlistenFn> {
+  if (!('__TAURI_INTERNALS__' in window)) {
+    window.addEventListener('draft://changed', cb);
+    return Promise.resolve(() => window.removeEventListener('draft://changed', cb));
+  }
+  return listen('draft://changed', cb);
 }
 
 export function onSttDownload(cb: (e: SttDownloadEvent) => void): Promise<UnlistenFn> {

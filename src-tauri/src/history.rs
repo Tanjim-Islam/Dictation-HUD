@@ -1,7 +1,7 @@
 //! History commands and audio retention.
 //!
 //! Everything here works on stored data: no live session is touched and nothing is pasted.
-//! Retry and recovery add a new attempt (lineage kept) and update the session's text; files
+//! Retries add a separate choice; recovery selects the recovered text. Both keep lineage. Files
 //! are only deleted through [`RecordingsDir::remove`], which checks path containment.
 
 use std::collections::HashSet;
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tokio_util::sync::CancellationToken;
@@ -59,6 +59,8 @@ pub struct HistoryDetail {
   #[serde(flatten)]
   pub item: HistoryItem,
   pub attempts: Vec<AttemptRow>,
+  pub versions: Vec<crate::db::versions::Version>,
+  pub selected_version_id: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -98,9 +100,19 @@ fn changed(app: &AppHandle) {
   let _ = app.emit(HISTORY_EVENT, ());
 }
 
-fn save_output(db: &Db, id: &str, raw: &str, o: &ProcessOutput) -> Result<(), String> {
-  db.update_text(
+fn save_output(
+  db: &Db,
+  id: &str,
+  raw: &str,
+  o: &ProcessOutput,
+  attempt: Option<i64>,
+  kind: &str,
+  select: bool,
+) -> Result<(), String> {
+  db.save_version(
     id,
+    attempt,
+    kind,
     &TextUpdate {
       raw_text: raw,
       formatted_text: &o.formatted,
@@ -109,7 +121,9 @@ fn save_output(db: &Db, id: &str, raw: &str, o: &ProcessOutput) -> Result<(), St
       refine_model: o.refine_model.as_deref(),
       refine_status: o.refine_status,
     },
+    select,
   )
+  .map(|_| ())
   .map_err(db_err)
 }
 
@@ -123,6 +137,8 @@ pub async fn history_detail(db: State<'_, Db>, id: String) -> Result<HistoryDeta
   Ok(HistoryDetail {
     item: item(&db, &id)?,
     attempts: db.attempts(&id).map_err(db_err)?,
+    versions: db.versions(&id).map_err(db_err)?,
+    selected_version_id: db.selected_version(&id).map_err(db_err)?,
   })
 }
 
@@ -140,11 +156,15 @@ pub async fn history_audio(dir: State<'_, RecordingsDir>, id: String) -> Result<
 }
 
 #[tauri::command]
-pub async fn history_copy(app: AppHandle, db: State<'_, Db>, id: String) -> Result<(), String> {
-  let row = item(&db, &id)?.session;
-  let text = row
-    .final_text
-    .or(row.raw_text)
+pub async fn history_copy(
+  app: AppHandle,
+  db: State<'_, Db>,
+  id: String,
+  variant: Option<crate::db::versions::TextVariant>,
+) -> Result<(), String> {
+  let text = db
+    .history_text(&id, variant.unwrap_or_default())
+    .map_err(db_err)?
     .filter(|t| !t.trim().is_empty())
     .ok_or("There is no text to copy.")?;
   app
@@ -153,8 +173,28 @@ pub async fn history_copy(app: AppHandle, db: State<'_, Db>, id: String) -> Resu
     .map_err(|_| "Could not copy to the clipboard.".to_string())
 }
 
-/// Transcribes the stored recording again with the current provider settings.
-async fn retranscribe(app: &AppHandle, id: &str) -> Result<(), String> {
+#[derive(Deserialize)]
+pub struct RetryOptions {
+  pub provider: String,
+  pub model: String,
+  pub language: String,
+}
+
+fn original_target(db: &Db, id: &str) -> Result<crate::textproc::Target, String> {
+  let process: Option<String> = db
+    .conn()
+    .query_row("SELECT target_process FROM sessions WHERE id = ?1", [id], |r| r.get(0))
+    .map_err(db_err)?;
+  Ok(
+    process
+      .as_deref()
+      .map(crate::textproc::Target::from_process)
+      .unwrap_or_default(),
+  )
+}
+
+/// Adds a comparison choice. Explicit options never change the user's global settings.
+async fn retranscribe(app: &AppHandle, id: &str, options: Option<RetryOptions>, select: bool) -> Result<(), String> {
   let dir = app.state::<RecordingsDir>();
   let db = app.state::<Db>();
   let archive = dir.archive_path(id).ok_or("Invalid transcript id.")?;
@@ -168,23 +208,35 @@ async fn retranscribe(app: &AppHandle, id: &str) -> Result<(), String> {
     .map_err(|_| "The recording could not be decoded.".to_string())?;
 
   let s = settings::load(app);
+  let requested = options.unwrap_or_else(|| RetryOptions {
+    provider: s.stt_provider.clone(),
+    model: s.stt_model().into(),
+    language: s.language.clone(),
+  });
   let adapter = app
     .state::<Services>()
     .registry
-    .get(&s.stt_provider)
+    .get(&requested.provider)
     .ok_or("The selected speech provider is not available.")?;
   if !adapter.configured() {
     return Err(provider_message(&ProviderError::MissingKey));
   }
-  let options = adapter
-    .descriptor()
-    .resolve(s.stt_model(), &s.language, Vec::new())
+  let descriptor = adapter.descriptor();
+  if descriptor.model(&requested.model).is_none() {
+    return Err("Choose an available speech model.".into());
+  }
+  let options = descriptor
+    .resolve(
+      &requested.model,
+      &requested.language,
+      crate::app_host::lexicon(app).vocabulary,
+    )
     .map_err(|e| provider_message(&e))?;
   let attempt = db
-    .start_retry_attempt(id, &s.stt_provider, &options.model, &options.language)
+    .start_retry_attempt(id, &requested.provider, &options.model, &options.language)
     .map_err(db_err)?;
   changed(app);
-  tracing::info!(session = id, provider = %s.stt_provider, samples = pcm.len(), "retrying transcript from recording");
+  tracing::info!(session = id, provider = %requested.provider, samples = pcm.len(), "retrying transcript from recording");
   let result = replay::transcribe(
     adapter,
     options,
@@ -206,22 +258,29 @@ async fn retranscribe(app: &AppHandle, id: &str) -> Result<(), String> {
     }
   };
   db.finish_attempt(attempt, "ok", None, Some(&text)).map_err(db_err)?;
-  let out = process_text_with(app, &text, false, None, crate::textproc::Target::Prose)
+  let out = process_text_with(app, &text, false, None, original_target(&db, id)?)
     .await
     .ok_or("No speech was found in the recording.")?;
-  save_output(&db, id, &text, &out)?;
-  let _ = db.mark_recovered(id);
+  save_output(&db, id, &text, &out, Some(attempt), "retry", select)?;
+  if select {
+    let _ = db.mark_recovered(id);
+  }
   Ok(())
 }
 
 #[tauri::command]
-pub async fn history_retry(app: AppHandle, busy: State<'_, Busy>, id: String) -> Result<HistoryItem, String> {
+pub async fn history_retry(
+  app: AppHandle,
+  busy: State<'_, Busy>,
+  id: String,
+  options: Option<RetryOptions>,
+) -> Result<HistoryItem, String> {
   let _guard = busy.claim(&id)?;
   let db = app.state::<Db>();
   if item(&db, &id)?.session.status == status::IN_PROGRESS {
     return Err("This dictation is still running.".into());
   }
-  let r = retranscribe(&app, &id).await;
+  let r = retranscribe(&app, &id, options, false).await;
   changed(&app);
   r?;
   item(&db, &id)
@@ -241,18 +300,19 @@ pub async fn history_recover(app: AppHandle, busy: State<'_, Busy>, id: String) 
   let has_final = row.session.final_text.as_deref().is_some_and(|t| !t.trim().is_empty());
   let incomplete = matches!(row.session.status.as_str(), status::FAILED | status::INTERRUPTED);
   let r = if incomplete && row.audio_state.as_deref() == Some("encoded") {
-    retranscribe(&app, &id).await
+    retranscribe(&app, &id, None, true).await
   } else if incomplete {
     Err("The complete recording is not available. Saved text may be incomplete and can still be copied.".into())
   } else if has_final {
     db.mark_recovered(&id).map(|_| ()).map_err(db_err)
   } else if !raw.trim().is_empty() {
-    match process_text_with(&app, &raw, false, None, crate::textproc::Target::Prose).await {
-      Some(out) => save_output(&db, &id, &raw, &out).and_then(|_| db.mark_recovered(&id).map(|_| ()).map_err(db_err)),
+    match process_text_with(&app, &raw, false, None, original_target(&db, &id)?).await {
+      Some(out) => save_output(&db, &id, &raw, &out, None, "recovery", true)
+        .and_then(|_| db.mark_recovered(&id).map(|_| ()).map_err(db_err)),
       None => Err("There is nothing to recover.".into()),
     }
   } else if row.audio_state.as_deref() == Some("encoded") {
-    retranscribe(&app, &id).await
+    retranscribe(&app, &id, None, true).await
   } else {
     Err("There is no saved text or recording to recover from.".into())
   };
@@ -271,20 +331,62 @@ pub async fn history_retry_refinement(
   let _guard = busy.claim(&id)?;
   let db = app.state::<Db>();
   let row = item(&db, &id)?.session;
+  if row.status == status::IN_PROGRESS {
+    return Err("This dictation is still running.".into());
+  }
   let raw = row
     .raw_text
     .clone()
     .filter(|t| !t.trim().is_empty())
     .ok_or("There is no transcript to refine.")?;
-  let out = process_text_with(&app, &raw, true, None, crate::textproc::Target::Prose)
+  let out = process_text_with(&app, &raw, true, None, original_target(&db, &id)?)
     .await
     .ok_or("There is no transcript to refine.")?;
   if out.refine_status != "ok" {
     return Err("AI refinement failed. The transcript was not changed.".into());
   }
-  save_output(&db, &id, &raw, &out)?;
+  let attempt = db
+    .versions(&id)
+    .map_err(db_err)?
+    .into_iter()
+    .find(|v| Some(v.id) == db.selected_version(&id).ok().flatten())
+    .and_then(|v| v.attempt_id);
+  save_output(&db, &id, &raw, &out, attempt, "refinement", true)?;
   changed(&app);
   item(&db, &id)
+}
+
+#[tauri::command]
+pub async fn history_choose_version(
+  app: AppHandle,
+  busy: State<'_, Busy>,
+  id: String,
+  version_id: i64,
+) -> Result<(), String> {
+  let _guard = busy.claim(&id)?;
+  let db = app.state::<Db>();
+  db.choose_version(&id, version_id)?;
+  db.mark_recovered(&id).map_err(db_err)?;
+  changed(&app);
+  Ok(())
+}
+
+#[tauri::command]
+pub async fn history_fix(
+  app: AppHandle,
+  busy: State<'_, Busy>,
+  id: String,
+  expected: String,
+  heard: String,
+  replacement: String,
+) -> Result<(), String> {
+  let _guard = busy.claim(&id)?;
+  app
+    .state::<Db>()
+    .fix_and_remember(&id, &expected, &heard, &replacement)?;
+  changed(&app);
+  let _ = app.emit(crate::dictionary::LEXICON_EVENT, ());
+  Ok(())
 }
 
 fn export_path(dir: &std::path::Path, id: &str) -> PathBuf {

@@ -254,11 +254,7 @@ pub fn is_ai_refusal(text: &str) -> bool {
 
   // If it starts with an assistant phrase AND contains a colon (often used in explanations)
   // that's a strong signal of conversational response
-  if starts_with_assistant_phrase && text.contains(':') {
-    return true;
-  }
-
-  false
+  starts_with_assistant_phrase && text.contains(':')
 }
 
 /// Sanitize the refined output - strip any obvious AI additions

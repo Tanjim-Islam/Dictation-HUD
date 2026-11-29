@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react';
 import { listen } from '@tauri-apps/api/event';
-import { Check, X } from 'lucide-react';
+import { Check, Pause, X } from 'lucide-react';
 import { getSnapshot, onSnapshot, sendIntent, type SessionSnapshot } from '@/lib/session';
 import { transition } from '@/lib/motion';
 import { cn } from '@/lib/utils';
@@ -104,13 +104,13 @@ function Pill({ snapshot, vertical }: { snapshot: SessionSnapshot; vertical: boo
       </div>
       <button
         type="button"
-        aria-label="Finish dictation"
-        title="Finish"
+        aria-label={snapshot.is_draft ? 'Pause draft recording' : 'Finish dictation'}
+        title={snapshot.is_draft ? 'Pause and save to draft' : 'Finish'}
         disabled={!canFinish}
         onClick={() => sendIntent('finish', 'flow_bar')}
         className={cn('flex size-5 shrink-0 items-center justify-center rounded-full bg-white text-[#0f0f0f] transition-[transform,opacity] hover:scale-105 active:scale-95 disabled:opacity-0', busy && 'pointer-events-none')}
       >
-        <Check className="size-[12px]" strokeWidth={3} />
+        {snapshot.is_draft ? <Pause className="size-[12px]" strokeWidth={3} /> : <Check className="size-[12px]" strokeWidth={3} />}
       </button>
     </motion.div>
   );

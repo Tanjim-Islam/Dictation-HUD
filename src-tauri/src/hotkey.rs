@@ -3,6 +3,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_store::StoreExt;
@@ -10,6 +11,39 @@ use tauri_plugin_store::StoreExt;
 use crate::session::{Input, SessionHandle, Trigger};
 
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+Alt+H";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShortcutAction {
+  Dictate,
+  PasteLast,
+  PasteBeforeAi,
+}
+
+impl ShortcutAction {
+  fn key(self) -> &'static str {
+    match self {
+      Self::Dictate => "hotkey",
+      Self::PasteLast => "paste_hotkey",
+      Self::PasteBeforeAi => "paste_before_ai_hotkey",
+    }
+  }
+  fn default_combo(self) -> &'static str {
+    match self {
+      Self::Dictate => DEFAULT_HOTKEY,
+      Self::PasteLast => "Ctrl+Shift+Alt+V",
+      Self::PasteBeforeAi => "Ctrl+Shift+Alt+B",
+    }
+  }
+}
+const ACTIONS: [ShortcutAction; 3] = [
+  ShortcutAction::Dictate,
+  ShortcutAction::PasteLast,
+  ShortcutAction::PasteBeforeAi,
+];
+
+#[derive(Default)]
+pub struct Bindings(Mutex<Vec<(ShortcutAction, Shortcut, String)>>);
 
 /// A press counts only after this much quiet since the previous press (accepted or not), so
 /// a burst of presses acts once.
@@ -64,8 +98,27 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
       }
       // The OS reports both press and release; only a press is an intent.
       if event.state() == ShortcutState::Pressed && accept_press(Instant::now()) {
-        if let Some(session) = app.try_state::<SessionHandle>() {
-          session.try_send(Input::Toggle(Trigger::Hotkey));
+        let action = app.try_state::<Bindings>().and_then(|b| {
+          b.0
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(_, s, _)| s.id() == shortcut.id())
+            .map(|b| b.0)
+        });
+        match action {
+          Some(ShortcutAction::Dictate) => {
+            if let Some(session) = app.try_state::<SessionHandle>() {
+              session.try_send(Input::Toggle(Trigger::Hotkey));
+            }
+          }
+          Some(ShortcutAction::PasteLast) => {
+            crate::quick_paste::from_shortcut(app, crate::db::versions::TextVariant::Final)
+          }
+          Some(ShortcutAction::PasteBeforeAi) => {
+            crate::quick_paste::from_shortcut(app, crate::db::versions::TextVariant::BeforeAi)
+          }
+          None => {}
         }
       }
     })
@@ -73,34 +126,49 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 }
 
 pub fn get_hotkey(app: &AppHandle) -> String {
+  current(app, ShortcutAction::Dictate)
+}
+
+fn stored(app: &AppHandle, action: ShortcutAction) -> String {
   app
     .store("prefs.json")
     .ok()
-    .and_then(|s| s.get("hotkey"))
+    .and_then(|s| s.get(action.key()))
     .and_then(|v| v.as_str().map(str::to_string))
     .filter(|s| !s.is_empty())
-    .unwrap_or_else(|| DEFAULT_HOTKEY.into())
+    .unwrap_or_else(|| action.default_combo().into())
+}
+
+fn current(app: &AppHandle, action: ShortcutAction) -> String {
+  app
+    .try_state::<Bindings>()
+    .and_then(|b| b.0.lock().unwrap().iter().find(|b| b.0 == action).map(|b| b.2.clone()))
+    .unwrap_or_else(|| stored(app, action))
 }
 
 fn parse(combo: &str) -> Result<Shortcut, String> {
   combo.parse::<Shortcut>().map_err(|e| format!("Invalid shortcut: {e}"))
 }
 
-fn register_only(app: &AppHandle, combo: &str) -> Result<(), String> {
-  let shortcut = parse(combo)?;
-  let gs = app.global_shortcut();
-  gs.unregister_all().map_err(|e| e.to_string())?;
-  gs.register(shortcut)
-    .map_err(|e| format!("Could not register shortcut: {e}"))
-}
-
 /// Registers the stored shortcut at startup, falling back to the default.
 pub fn register_stored(app: &AppHandle) {
-  let combo = get_hotkey(app);
-  if let Err(e) = register_only(app, &combo) {
-    tracing::warn!(error = %e, "stored shortcut failed; trying default");
-    if let Err(e) = register_only(app, DEFAULT_HOTKEY) {
-      tracing::error!(error = %e, "default shortcut failed");
+  let bindings = app.state::<Bindings>();
+  let mut bindings = bindings.0.lock().unwrap();
+  for action in ACTIONS {
+    for combo in [stored(app, action), action.default_combo().into()] {
+      let Ok(shortcut) = parse(&combo) else {
+        continue;
+      };
+      if bindings.iter().any(|(_, s, _)| s.id() == shortcut.id()) {
+        continue;
+      }
+      if app.global_shortcut().register(shortcut).is_ok() {
+        bindings.push((action, shortcut, combo));
+        break;
+      }
+    }
+    if !bindings.iter().any(|b| b.0 == action) {
+      tracing::warn!(?action, "shortcut unavailable");
     }
   }
 }
@@ -108,17 +176,59 @@ pub fn register_stored(app: &AppHandle) {
 /// Registers a new shortcut and persists it only if registration succeeded. On failure the
 /// previous shortcut is restored.
 pub fn set_hotkey(app: &AppHandle, combo: &str) -> Result<(), String> {
-  let previous = get_hotkey(app);
-  parse(combo)?;
-  if let Err(e) = register_only(app, combo) {
-    let _ = register_only(app, &previous);
-    return Err(e);
+  set_binding(app, ShortcutAction::Dictate, combo)
+}
+
+fn set_binding(app: &AppHandle, action: ShortcutAction, combo: &str) -> Result<(), String> {
+  let shortcut = parse(combo)?;
+  if shortcut.mods.is_empty() {
+    return Err("Use at least one modifier, like Ctrl or Alt.".into());
   }
+  let state = app.state::<Bindings>();
+  let mut bindings = state.0.lock().unwrap();
+  if bindings.iter().any(|(a, s, _)| *a != action && s.id() == shortcut.id()) {
+    return Err("Another Dictation HUD action uses that shortcut.".into());
+  }
+  let previous = bindings.iter().find(|b| b.0 == action).cloned();
+  let same = previous.as_ref().is_some_and(|b| b.1.id() == shortcut.id());
   let store = app.store("prefs.json").map_err(|e| e.to_string())?;
-  store.set("hotkey", combo);
-  store.save().map_err(|e| e.to_string())?;
-  tracing::info!(combo, "shortcut registered");
+  if !same {
+    app
+      .global_shortcut()
+      .register(shortcut)
+      .map_err(|_| "That shortcut is already in use.")?;
+  }
+  let old_value = store.get(action.key());
+  store.set(action.key(), combo);
+  if store.save().is_err() {
+    if let Some(v) = old_value {
+      store.set(action.key(), v);
+    } else {
+      store.delete(action.key());
+    }
+    if !same {
+      let _ = app.global_shortcut().unregister(shortcut);
+    }
+    return Err("Could not save the shortcut.".into());
+  }
+  if !same {
+    if let Some((_, old, _)) = previous {
+      let _ = app.global_shortcut().unregister(old);
+    }
+  }
+  bindings.retain(|b| b.0 != action);
+  bindings.push((action, shortcut, combo.into()));
   Ok(())
+}
+
+#[tauri::command]
+pub fn get_shortcut(app: AppHandle, action: ShortcutAction) -> String {
+  current(&app, action)
+}
+
+#[tauri::command]
+pub fn set_shortcut(app: AppHandle, action: ShortcutAction, combo: String) -> Result<(), String> {
+  set_binding(&app, action, &combo)
 }
 
 #[cfg(test)]
@@ -131,6 +241,16 @@ mod tests {
       assert!(parse(combo).is_ok(), "{combo}");
     }
     assert!(parse("NotAKey+++").is_err());
+  }
+
+  #[test]
+  fn action_defaults_are_distinct_and_aliases_collide() {
+    let ids: std::collections::HashSet<_> = ACTIONS.iter().map(|a| parse(a.default_combo()).unwrap().id()).collect();
+    assert_eq!(ids.len(), ACTIONS.len());
+    assert_eq!(
+      parse("Ctrl+Shift+Alt+V").unwrap().id(),
+      parse("Alt+Control+Shift+KeyV").unwrap().id()
+    );
   }
 
   #[test]

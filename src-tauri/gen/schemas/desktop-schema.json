@@ -225,6 +225,42 @@
           "markdownDescription": "Enables the dictionary_update command without any pre-configured scope."
         },
         {
+          "description": "Enables the draft_activate command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-draft-activate",
+          "markdownDescription": "Enables the draft_activate command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the draft_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-draft-create",
+          "markdownDescription": "Enables the draft_create command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the draft_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-draft-delete",
+          "markdownDescription": "Enables the draft_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the draft_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-draft-edit",
+          "markdownDescription": "Enables the draft_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the draft_paste command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-draft-paste",
+          "markdownDescription": "Enables the draft_paste command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the drafts_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-drafts-list",
+          "markdownDescription": "Enables the drafts_list command without any pre-configured scope."
+        },
+        {
           "description": "Enables the elevenlabs_pool_add command without any pre-configured scope.",
           "type": "string",
           "const": "allow-elevenlabs-pool-add",
@@ -291,10 +327,22 @@
           "markdownDescription": "Enables the get_settings command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_shortcut command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-shortcut",
+          "markdownDescription": "Enables the get_shortcut command without any pre-configured scope."
+        },
+        {
           "description": "Enables the history_audio command without any pre-configured scope.",
           "type": "string",
           "const": "allow-history-audio",
           "markdownDescription": "Enables the history_audio command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the history_choose_version command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-history-choose-version",
+          "markdownDescription": "Enables the history_choose_version command without any pre-configured scope."
         },
         {
           "description": "Enables the history_copy command without any pre-configured scope.",
@@ -319,6 +367,12 @@
           "type": "string",
           "const": "allow-history-export-wav",
           "markdownDescription": "Enables the history_export_wav command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the history_fix command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-history-fix",
+          "markdownDescription": "Enables the history_fix command without any pre-configured scope."
         },
         {
           "description": "Enables the history_list command without any pre-configured scope.",
@@ -447,6 +501,12 @@
           "markdownDescription": "Enables the providers_overview command without any pre-configured scope."
         },
         {
+          "description": "Enables the quick_paste command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-quick-paste",
+          "markdownDescription": "Enables the quick_paste command without any pre-configured scope."
+        },
+        {
           "description": "Enables the session_intent command without any pre-configured scope.",
           "type": "string",
           "const": "allow-session-intent",
@@ -475,6 +535,12 @@
           "type": "string",
           "const": "allow-set-provider-key",
           "markdownDescription": "Enables the set_provider_key command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_shortcut command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-shortcut",
+          "markdownDescription": "Enables the set_shortcut command without any pre-configured scope."
         },
         {
           "description": "Enables the snippets_add command without any pre-configured scope.",
@@ -561,6 +627,42 @@
           "markdownDescription": "Denies the dictionary_update command without any pre-configured scope."
         },
         {
+          "description": "Denies the draft_activate command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-draft-activate",
+          "markdownDescription": "Denies the draft_activate command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the draft_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-draft-create",
+          "markdownDescription": "Denies the draft_create command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the draft_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-draft-delete",
+          "markdownDescription": "Denies the draft_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the draft_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-draft-edit",
+          "markdownDescription": "Denies the draft_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the draft_paste command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-draft-paste",
+          "markdownDescription": "Denies the draft_paste command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the drafts_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-drafts-list",
+          "markdownDescription": "Denies the drafts_list command without any pre-configured scope."
+        },
+        {
           "description": "Denies the elevenlabs_pool_add command without any pre-configured scope.",
           "type": "string",
           "const": "deny-elevenlabs-pool-add",
@@ -627,10 +729,22 @@
           "markdownDescription": "Denies the get_settings command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_shortcut command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-shortcut",
+          "markdownDescription": "Denies the get_shortcut command without any pre-configured scope."
+        },
+        {
           "description": "Denies the history_audio command without any pre-configured scope.",
           "type": "string",
           "const": "deny-history-audio",
           "markdownDescription": "Denies the history_audio command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the history_choose_version command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-history-choose-version",
+          "markdownDescription": "Denies the history_choose_version command without any pre-configured scope."
         },
         {
           "description": "Denies the history_copy command without any pre-configured scope.",
@@ -655,6 +769,12 @@
           "type": "string",
           "const": "deny-history-export-wav",
           "markdownDescription": "Denies the history_export_wav command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the history_fix command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-history-fix",
+          "markdownDescription": "Denies the history_fix command without any pre-configured scope."
         },
         {
           "description": "Denies the history_list command without any pre-configured scope.",
@@ -783,6 +903,12 @@
           "markdownDescription": "Denies the providers_overview command without any pre-configured scope."
         },
         {
+          "description": "Denies the quick_paste command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-quick-paste",
+          "markdownDescription": "Denies the quick_paste command without any pre-configured scope."
+        },
+        {
           "description": "Denies the session_intent command without any pre-configured scope.",
           "type": "string",
           "const": "deny-session-intent",
@@ -811,6 +937,12 @@
           "type": "string",
           "const": "deny-set-provider-key",
           "markdownDescription": "Denies the set_provider_key command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_shortcut command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-shortcut",
+          "markdownDescription": "Denies the set_shortcut command without any pre-configured scope."
         },
         {
           "description": "Denies the snippets_add command without any pre-configured scope.",

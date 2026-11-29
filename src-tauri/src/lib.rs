@@ -6,16 +6,19 @@ pub mod cues;
 pub mod db;
 pub mod delivery;
 pub mod dictionary;
+pub mod drafts;
 pub mod engine;
 pub mod flowbar;
 pub mod history;
 pub mod hotkey;
+pub mod insertion;
 pub mod learning;
 pub mod local_asr;
 pub mod local_llm;
 pub mod logging;
 pub mod prompt;
 pub mod providers;
+pub mod quick_paste;
 pub mod refine;
 pub mod services;
 pub mod session;
@@ -73,11 +76,16 @@ async fn session_intent(
 }
 
 #[tauri::command]
-async fn session_snapshot(session: State<'_, SessionHandle>) -> Result<Snapshot, String> {
-  session
+async fn session_snapshot(session: State<'_, SessionHandle>, db: State<'_, db::Db>) -> Result<Snapshot, String> {
+  let mut snapshot = session
     .snapshot()
     .await
-    .ok_or_else(|| "session manager unavailable".into())
+    .ok_or_else(|| "session manager unavailable".to_string())?;
+  snapshot.is_draft = snapshot
+    .session_id
+    .as_deref()
+    .is_some_and(|id| db.draft_for_session(id).ok().flatten().is_some());
+  Ok(snapshot)
 }
 
 #[tauri::command]
@@ -215,6 +223,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       app.manage(services::Services::init(app.handle()));
       app.manage(app_host::CopyReasons::default());
       app.manage(history::Busy::default());
+      app.manage(quick_paste::PasteLock::default());
+      app.manage(hotkey::Bindings::default());
       app.manage(commands::LocalPulls::default());
       app.manage(local_asr::commands::LocalDownloads::default());
       history::start_retention(app.handle());
@@ -248,6 +258,15 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       session_snapshot,
       set_hotkey,
       get_hotkey,
+      hotkey::get_shortcut,
+      hotkey::set_shortcut,
+      quick_paste::quick_paste,
+      drafts::drafts_list,
+      drafts::draft_create,
+      drafts::draft_activate,
+      drafts::draft_edit,
+      drafts::draft_delete,
+      drafts::draft_paste,
       set_autostart,
       get_autostart,
       commands::get_settings,
@@ -280,6 +299,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       commands::audio_devices,
       history::history_list,
       history::history_detail,
+      history::history_choose_version,
+      history::history_fix,
       history::history_audio,
       history::history_copy,
       history::history_retry,
