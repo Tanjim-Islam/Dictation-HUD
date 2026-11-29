@@ -159,7 +159,7 @@ void dh_configure_main_corners(void *ptr) {
     window.backgroundColor = NSColor.clearColor;
     window.contentView.wantsLayer = YES;
     [window dh_updateMainCorners:nil];
-    for (NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidChangeScreenNotification,
+    for (NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidMoveNotification, NSWindowDidChangeScreenNotification,
                                       NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification]) {
         [NSNotificationCenter.defaultCenter addObserver:window selector:@selector(dh_updateMainCorners:)
                                                    name:name object:window];
