@@ -53,12 +53,16 @@ pub struct Limits {
   pub idle: Duration,
 }
 
+// Large CPU models can take several seconds to decode one second of speech.
+const DECODE_TIME_FACTOR: u32 = 8;
+
 impl Default for Limits {
   fn default() -> Self {
+    let segment_decode = Duration::from_secs(u64::from(asr_protocol::MAX_SPEECH_SECONDS * DECODE_TIME_FACTOR));
     Self {
       load: Duration::from_secs(120),
-      audio: Duration::from_secs(30),
-      flush: Duration::from_secs(45),
+      audio: segment_decode,
+      flush: segment_decode,
       idle: Duration::from_secs(600),
     }
   }
@@ -118,9 +122,9 @@ impl Live {
   }
 }
 
-fn kill(slot: &mut Option<Live>) {
-  if let Some(mut live) = slot.take() {
-    (live.io.kill)();
+impl Drop for Live {
+  fn drop(&mut self) {
+    (self.io.kill)();
   }
 }
 
@@ -136,7 +140,7 @@ impl Helper {
   pub fn finalize_timeout(&self, audio_duration: Duration) -> Duration {
     // A cold CPU model can still be loading when capture stops. Allow up to eight times
     // the recording length for buffered speech, in addition to the load and flush limits.
-    (self.limits.load + self.limits.flush).saturating_add(audio_duration.saturating_mul(8))
+    (self.limits.load + self.limits.flush).saturating_add(audio_duration.saturating_mul(DECODE_TIME_FACTOR))
   }
 
   pub fn new(launcher: Arc<dyn Launcher>, limits: Limits) -> Arc<Self> {
@@ -159,18 +163,18 @@ impl Helper {
   pub async fn session(self: &Arc<Self>, spec: &LoadSpec) -> Result<Session, HelperError> {
     let mut guard = self.live.clone().lock_owned().await;
     self.touch();
-    if guard.is_none() {
-      *guard = Some(Live {
+    // Keep the process in the pool only after its terminal reply arrives. Cancellation
+    // during an exchange drops the process and prevents a stale reply in the next session.
+    let mut live = match guard.take() {
+      Some(live) => live,
+      None => Live {
         io: self.launcher.launch()?,
         dec: Decoder::default(),
         loaded: None,
-      });
-    }
-    let result = self.prepare(guard.as_mut().expect("just launched"), spec).await;
-    if let Err(e) = result {
-      kill(&mut guard);
-      return Err(e);
-    }
+      },
+    };
+    self.prepare(&mut live, spec).await?;
+    *guard = Some(live);
     Ok(Session {
       guard,
       helper: self.clone(),
@@ -215,7 +219,7 @@ impl Helper {
     }
     match self.live.try_lock() {
       Ok(mut g) if g.is_some() => {
-        kill(&mut g);
+        drop(g.take());
         tracing::info!("local engine idle; stopped");
         true
       }
@@ -237,20 +241,15 @@ impl Session {
     limit: Duration,
     done: fn(&Reply) -> bool,
   ) -> Result<Vec<String>, HelperError> {
-    let live = self.guard.as_mut().ok_or(HelperError::Crashed)?;
+    let mut live = self.guard.take().ok_or(HelperError::Crashed)?;
     let r = live.request(&req, body, limit).await;
     self.helper.touch();
-    match r {
-      Ok((segments, reply)) if done(&reply) => Ok(segments),
-      Ok(_) => {
-        kill(&mut self.guard);
-        Err(HelperError::Crashed)
-      }
-      Err(e) => {
-        kill(&mut self.guard);
-        Err(e)
-      }
+    let (segments, reply) = r?;
+    if !done(&reply) {
+      return Err(HelperError::Crashed);
     }
+    *self.guard = Some(live);
+    Ok(segments)
   }
 
   pub async fn audio(&mut self, pcm: &[i16]) -> Result<Vec<String>, HelperError> {
@@ -525,6 +524,19 @@ mod tests {
     let (h, _) = helper(Fake::HangOnFlush, quick());
     let mut s = h.session(&spec()).await.unwrap();
     assert_eq!(s.flush().await, Err(HelperError::Hang));
+  }
+
+  #[tokio::test]
+  async fn cancelling_an_unfinished_flush_restarts_the_helper_for_the_next_session() {
+    let (h, launches) = helper(Fake::HangOnFlush, quick());
+    let mut s = h.session(&spec()).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(30), s.flush())
+      .await
+      .is_err());
+    drop(s);
+    let mut next = h.session(&spec()).await.unwrap();
+    assert!(next.audio(&[0; 160]).await.is_ok());
+    assert_eq!(launches.load(Ordering::SeqCst), 2);
   }
 
   #[tokio::test]

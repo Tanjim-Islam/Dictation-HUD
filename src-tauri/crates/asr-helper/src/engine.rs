@@ -155,7 +155,7 @@ impl Engine {
       min_silence_duration: 0.5,
       min_speech_duration: 0.25,
       // Under Whisper's 30 s window, and keeps each decode short.
-      max_speech_duration: 20.0,
+      max_speech_duration: asr_protocol::MAX_SPEECH_SECONDS as f32,
       ..Default::default()
     };
     let vad_config = VadModelConfig {

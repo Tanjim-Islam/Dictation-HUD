@@ -10,6 +10,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 pub const MAX_HEADER: usize = 64 * 1024;
 pub const MAX_BODY: usize = 16 * 1024 * 1024;
+/// Maximum speech segment one local decode request may need to finish.
+pub const MAX_SPEECH_SECONDS: u32 = 20;
 
 /// Model architecture, which decides the file roles the helper needs (see `roles`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
