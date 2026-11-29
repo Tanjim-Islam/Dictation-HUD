@@ -31,7 +31,13 @@ def control(root, name, kind=None):
 def click(root, name):
     button = control(root, name, "Button")
     wait_for(lambda: button.IsEnabled, "Disabled button: " + name)
-    button.GetInvokePattern().Invoke()
+    # Chromium exposes aria-expanded buttons through ExpandCollapse instead of Invoke.
+    if invoke := button.GetInvokePattern():
+        invoke.Invoke()
+    else:
+        button.SetFocus()
+        wait_for(lambda: ui.GetFocusedControl().Name == name, "Could not focus " + name)
+        ui.SendKeys("{Enter}")
 
 
 def capture(element):
@@ -42,7 +48,7 @@ def capture(element):
 
 def verify_colors(element, background, foreground):
     image = capture(element)
-    pixels = list(image.getdata())
+    pixels = list(image.get_flattened_data())
     assert pixels.count(background) > 8, f"Missing background {background} in {element.Name}"
     # Antialiasing blends small strokes with their background.
     assert any(max(abs(a - b) for a, b in zip(pixel, foreground)) <= 12 for pixel in pixels), (
@@ -84,8 +90,9 @@ def run_theme(exe, db, theme, version):
                 control(window, page if page != "History" else "Pause and continue", "Text")
             click(window, "New draft")
             field = control(window, "Draft text", "Edit")
+            # Wait for focus to settle after React expands and scrolls the editor into view.
             field.SetFocus()
-            assert ui.GetFocusedControl().Name == "Draft text"
+            wait_for(lambda: ui.GetFocusedControl().Name == "Draft text", "Draft field did not receive keyboard focus")
             field.SendKeys("Installed draft", interval=0.03)
             click(window, "Save edits")
             wait_for(lambda: db.execute("SELECT text FROM drafts").fetchall() == [("Installed draft",)], "Draft was not saved")
@@ -108,8 +115,9 @@ def run_theme(exe, db, theme, version):
                 "AI refinement": "AI provider", "Flow Bar": "Flow Bar position", "Coding": "Coding awareness",
                 "Privacy": "Context awareness", "History": "Keep recordings", "About": "Version " + version,
             }
+            navigation = control(window, "Settings sections")
             for section, marker in sections.items():
-                click(window, section)
+                click(navigation, section)
                 control(window, marker)
             click(window, "Close settings")
             card = control(window, "Draft and quick paste")
