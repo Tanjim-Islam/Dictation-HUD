@@ -92,8 +92,9 @@ def run_theme(exe, db, theme, version):
                 control(window, page if page != "History" else "Pause and continue", "Text")
             click(window, "New draft")
             field = control(window, "Draft text", "Edit")
+            # Wait for focus to settle after React expands and scrolls the editor into view.
             field.SetFocus()
-            assert ui.GetFocusedControl().Name == "Draft text"
+            wait_for(lambda: ui.GetFocusedControl().Name == "Draft text", "Draft field did not receive keyboard focus")
             field.SendKeys("Installed draft", interval=0.03)
             click(window, "Save edits")
             wait_for(lambda: db.execute("SELECT text FROM drafts").fetchall() == [("Installed draft",)], "Draft was not saved")
