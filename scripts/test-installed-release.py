@@ -115,8 +115,9 @@ def run_theme(exe, db, theme, version):
                 "AI refinement": "AI provider", "Flow Bar": "Flow Bar position", "Coding": "Coding awareness",
                 "Privacy": "Context awareness", "History": "Keep recordings", "About": "Version " + version,
             }
+            navigation = control(window, "Settings sections")
             for section, marker in sections.items():
-                click(window, section)
+                click(navigation, section)
                 control(window, marker)
             click(window, "Close settings")
             card = control(window, "Draft and quick paste")
