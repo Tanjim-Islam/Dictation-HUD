@@ -38,6 +38,9 @@ jobs:
           if ($install.ExitCode -notin @(0, 3010)) { throw "MSI returned $($install.ExitCode)" }
           $exe = Join-Path $env:ProgramFiles 'Dictation HUD/dictation-hud.exe'
           if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $env:RELEASE_TAG.Substring(1)) { throw 'Installed version differs from the tag' }
+      - name: Verify the installed first launch through Windows UI Automation
+        shell: pwsh
+        run: ./scripts/test-windows-startup.ps1 -Executable (Join-Path $env:ProgramFiles 'Dictation HUD/dictation-hud.exe')
       - name: Exercise the installed app
         shell: pwsh
         run: |
@@ -46,15 +49,22 @@ jobs:
           npm install --prefix $deps --no-audit --no-fund --ignore-scripts playwright-core@1.65.1 axe-core@4.14.1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:NODE_PATH = Join-Path $deps 'node_modules'
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=37261'
           $exe = Join-Path $env:ProgramFiles 'Dictation HUD/dictation-hud.exe'
-          $app = Start-Process $exe -WorkingDirectory (Split-Path $exe) -PassThru
+          $start = [Diagnostics.ProcessStartInfo]::new($exe)
+          $start.UseShellExecute = $false
+          $start.WorkingDirectory = Split-Path $exe
+          $start.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-port=37261 --remote-debugging-address=127.0.0.1'
+          $start.Environment['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $env:RUNNER_TEMP 'installed-hud-webview'
+          $app = [Diagnostics.Process]::Start($start)
           try {
             node scripts/test-installed-release.cjs
             if ($LASTEXITCODE) {
               $result = $LASTEXITCODE
               Write-Output "App exited: $($app.HasExited), exit code: $($app.ExitCode)"
-              Get-Process dictation-hud,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Name,Id,SessionId | Out-Host
+              Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ForEach-Object {
+                $flags = [regex]::Matches($_.CommandLine, '--(?:remote-debugging-[\w-]+|type)=[^\s"]+') | ForEach-Object Value
+                Write-Output "WebView $($_.ProcessId) [$flags]"
+              }
               Get-NetTCPConnection -LocalPort 37261 -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress,OwningProcess | Out-Host
               exit $result
             }
