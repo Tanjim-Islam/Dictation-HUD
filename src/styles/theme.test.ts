@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { parse } from 'postcss';
 import { expect, it } from 'vitest';
-import css from './globals.css?raw';
+
+const tokens = parse(readFileSync('src/styles/globals.css', 'utf8'));
 
 function luminance(rgb: string) {
   const [r, g, b] = rgb.trim().split(/\s+/).map((channel) => {
@@ -17,7 +19,7 @@ it.each([
   [':root.dark', '--panel', '--danger'],
 ])('keeps %s text %s readable on %s', (selector, foreground, surface) => {
   const colors = new Map<string, number>();
-  parse(css).walkRules(selector, (rule) => {
+  tokens.walkRules(selector, (rule) => {
     rule.walkDecls((decl) => {
       if (decl.prop === foreground || decl.prop === surface) colors.set(decl.prop, luminance(decl.value));
     });
