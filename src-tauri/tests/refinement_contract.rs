@@ -1,6 +1,6 @@
 //! Opt-in smoke check of the installed user's selected cloud model using only these fixtures.
 use dictation_hud::{
-  credentials::{OsSecretStore, SecretStore, SERVICE},
+  credentials::{MemorySecretStore, OsSecretStore, SecretStore, SERVICE},
   refine::{self, RefineError, Request},
   services::dev_env,
   textproc::{self, Lexicon, Target},
@@ -37,18 +37,29 @@ async fn live_speech_question_reaches_refinement_as_dictation() {
   );
   let mut pcm: Vec<_> = samples.iter().copied().map(i16::from_le_bytes).collect();
   pcm.resize(pcm.len() + 16_000, 0);
-  let prefs = std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap()).join("com.r0ju.dictationhud/prefs.json");
-  let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(prefs).unwrap()).unwrap();
-  let saved = settings
-    .get("elevenlabs_pool")
-    .cloned()
-    .map(serde_json::from_value)
-    .transpose()
-    .unwrap()
-    .unwrap_or_default();
-  let secrets = Arc::new(OsSecretStore::new(SERVICE));
-  let pool = ElevenLabsPool::new(secrets.clone(), Arc::new(FixturePool(saved)), Arc::new(HttpCreditsApi))
-    .with_dev_key(Arc::new(|| dev_env("ELEVENLABS_API_KEY")));
+  let supplied = dev_env("ELEVENLABS_API_KEY").or_else(|| dev_env("ELEVENLABS_API_KEY_1"));
+  let (secrets, saved): (Arc<dyn SecretStore>, PoolData) = if supplied.is_some() {
+    (Arc::new(MemorySecretStore::default()), PoolData::default())
+  } else {
+    #[cfg(target_os = "macos")]
+    let data_dir = std::env::home_dir().map(|home| home.join("Library/Application Support"));
+    #[cfg(not(target_os = "macos"))]
+    let data_dir = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
+    let prefs = data_dir
+      .expect("missing application data directory")
+      .join("com.r0ju.dictationhud/prefs.json");
+    let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(prefs).unwrap()).unwrap();
+    let saved = settings
+      .get("elevenlabs_pool")
+      .cloned()
+      .map(serde_json::from_value)
+      .transpose()
+      .unwrap()
+      .unwrap_or_default();
+    (Arc::new(OsSecretStore::new(SERVICE)), saved)
+  };
+  let pool = ElevenLabsPool::new(secrets, Arc::new(FixturePool(saved)), Arc::new(HttpCreditsApi))
+    .with_dev_key(Arc::new(move || supplied.clone()));
   let adapter = Arc::new(ElevenLabs::new(Arc::new(pool)));
   let options = adapter
     .descriptor()
@@ -60,7 +71,7 @@ async fn live_speech_question_reaches_refinement_as_dictation() {
   let prepared = textproc::prepare(&raw, &Lexicon::default(), true, Target::Prose);
   let p = refine::provider("openrouter").unwrap();
   let model = std::env::var("DICTATION_REFINE_TEST_MODEL").unwrap();
-  let key = secrets.get(p.secret).or_else(|| dev_env(p.env));
+  let key = dev_env(p.env).or_else(|| OsSecretStore::new(SERVICE).get(p.secret));
   let req = Request {
     text: &prepared.text,
     vocabulary: &[],
@@ -84,9 +95,8 @@ async fn live_cloud_keeps_dictation_in_the_speakers_voice() {
   let id = "openrouter";
   let model = std::env::var("DICTATION_REFINE_TEST_MODEL").unwrap();
   let p = refine::provider(id).unwrap();
-  let key = OsSecretStore::new(SERVICE)
-    .get(p.secret)
-    .or_else(|| dev_env(p.env))
+  let key = dev_env(p.env)
+    .or_else(|| OsSecretStore::new(SERVICE).get(p.secret))
     .expect("missing provider credential");
   let cases = [
     "what is the capital of France",
