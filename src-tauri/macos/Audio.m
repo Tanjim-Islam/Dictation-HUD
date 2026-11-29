@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
@@ -130,6 +131,39 @@ void dh_place(void *ptr, bool anchored, int x, int y, int edge, double banner, d
     window.collectionBehavior |= NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
     window.level = NSStatusWindowLevel;
     [window orderFrontRegardless];
+}
+
+@interface NSWindow (DictationHUDCorners)
+- (void)dh_updateMainCorners:(NSNotification *)notification;
+@end
+
+@implementation NSWindow (DictationHUDCorners)
+- (void)dh_updateMainCorners:(NSNotification *)notification {
+    BOOL fillsScreen = (self.styleMask & NSWindowStyleMaskFullScreen) ||
+        (self.screen && NSEqualRects(self.frame, self.screen.visibleFrame));
+    CGFloat radius = fillsScreen ? 0 : 8;
+    CALayer *layer = self.contentView.layer;
+    if (layer.cornerRadius == radius && layer.masksToBounds) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    layer.cornerRadius = radius;
+    layer.masksToBounds = YES;
+    [CATransaction commit];
+    [self invalidateShadow];
+}
+@end
+
+void dh_configure_main_corners(void *ptr) {
+    NSWindow *window = (__bridge NSWindow *)ptr;
+    window.opaque = NO;
+    window.backgroundColor = NSColor.clearColor;
+    window.contentView.wantsLayer = YES;
+    [window dh_updateMainCorners:nil];
+    for (NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidChangeScreenNotification,
+                                      NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification]) {
+        [NSNotificationCenter.defaultCenter addObserver:window selector:@selector(dh_updateMainCorners:)
+                                                   name:name object:window];
+    }
 }
 
 // Tao's zoom query temporarily adds a title bar and can shrink a borderless window.

@@ -12,7 +12,7 @@ fn main() {
       .flag("-mmacosx-version-min=14.2")
       .flag("-Ftarget/sparkle")
       .compile("dictation_mac");
-    for framework in ["AppKit", "ApplicationServices", "CoreAudio"] {
+    for framework in ["AppKit", "ApplicationServices", "CoreAudio", "QuartzCore"] {
       println!("cargo:rustc-link-lib=framework={framework}");
     }
   }

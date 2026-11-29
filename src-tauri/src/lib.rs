@@ -254,6 +254,14 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       let session = session::actor::spawn(Arc::new(app_host::TauriHost::new(app.handle().clone())));
       app.manage(session);
       restore_window_size(app.handle());
+      #[cfg(target_os = "macos")]
+      if let Some(main) = app.get_webview_window("main") {
+        extern "C" {
+          fn dh_configure_main_corners(window: *mut std::ffi::c_void);
+        }
+        // AppKit setup runs on the event loop thread before the window is shown.
+        unsafe { dh_configure_main_corners(main.ns_window()?) };
+      }
       // Launched at login: stay in the tray. Otherwise open the main window.
       if std::env::args().any(|a| a == "--hidden") {
         tracing::info!("started hidden (login launch)");
