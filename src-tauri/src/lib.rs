@@ -234,6 +234,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       target::start_foreground_tracker();
       let session = session::actor::spawn(Arc::new(app_host::TauriHost::new(app.handle().clone())));
       app.manage(session);
+      // A WebView can invoke commands as soon as it loads, including while setup is running.
+      // Both windows opt out of automatic creation so their first requests see all managed state.
+      for config in &app.config().app.windows {
+        tauri::WebviewWindowBuilder::from_config(app.handle(), config)?.build()?;
+      }
       restore_window_size(app.handle());
       // Launched at login: stay in the tray. Otherwise open the main window.
       if std::env::args().any(|a| a == "--hidden") {

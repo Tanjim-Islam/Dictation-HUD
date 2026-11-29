@@ -86,3 +86,7 @@ jobs:
 
       - name: Desktop build (no installer)
         run: npx tauri build --no-bundle
+
+      - name: First launch of the Windows release executable
+        shell: pwsh
+        run: ./scripts/test-windows-startup.ps1
