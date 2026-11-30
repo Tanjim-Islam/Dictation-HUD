@@ -18,6 +18,10 @@ for binary in "$app/Contents/MacOS/dictation-hud" "$app/Contents/MacOS/dictation
   lipo -verify_arch x86_64 "$binary"
 done
 codesign --verify --deep --strict "$app"
+# Check the packaged executable can request microphone access with the hardened runtime.
+codesign -d --entitlements - --xml "$app" |
+  /usr/bin/plutil -extract 'com\.apple\.security\.device\.audio-input' raw - |
+  grep -qx true
 # Ad hoc signatures have no Team ID, so the host needs this entitlement to load Sparkle.
 codesign -d --entitlements - --xml "$app" |
   /usr/bin/plutil -extract 'com\.apple\.security\.cs\.disable-library-validation' raw - |

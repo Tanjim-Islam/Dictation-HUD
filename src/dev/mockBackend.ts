@@ -32,18 +32,21 @@ const nova3 = [
   'ru',
   'it',
 ];
+const defaultOpenRouterSpeechModel = 'elevenlabs/scribe-v2';
+const otherSpeechLanguages = new Map<string, string>();
 const settings: Settings = {
-  version: 4,
+  version: 6,
   auto_paste: true,
   smart_paste: true,
   autostart: false,
   stt_provider: 'elevenlabs',
   deepgram_model: 'nova-3',
+  openrouter_stt_model: defaultOpenRouterSpeechModel,
   elevenlabs_model: 'scribe_v2_realtime',
-  custom_speech: { base_url: '', model: 'whisper-1' },
+  custom_speech: { base_url: '', model: '' },
   custom_refinement: { base_url: '', model: '' },
   language: 'en',
-  local_stt_model: 'parakeet-v3',
+  local_stt_model: '',
   local_model_paths: {},
   local_models_dir: null,
   input_device: null,
@@ -134,6 +137,13 @@ const customScope = (operation: string, base: string) => operation + ':' + base.
 const overview = (): ProvidersOverview => ({
   stt: [
     {
+      id: 'openrouter', name: 'OpenRouter', remote_model_setting: 'openrouter_stt_model', multi_key: false, configured: true, key_source: 'saved',
+      default_model: defaultOpenRouterSpeechModel,
+      models: [defaultOpenRouterSpeechModel, 'openai/whisper-large-v3-turbo', 'openai/whisper-1'].map((id) => ({
+        id, name: id === defaultOpenRouterSpeechModel ? 'ElevenLabs: Scribe v2' : id, languages: ['multi', 'en', 'bn'], keyterms: false,
+      })),
+    },
+    {
       id: 'deepgram',
       name: 'Deepgram',
       models: [
@@ -186,7 +196,7 @@ const overview = (): ProvidersOverview => ({
           keyterms: false,
         },
       ],
-      default_model: 'parakeet-v3',
+      default_model: '',
       multi_key: false,
       configured: true,
       key_source: 'none',
@@ -208,7 +218,7 @@ const overview = (): ProvidersOverview => ({
       key_source: pool.configured ? 'saved' : 'none',
     },
     { id: 'custom', name: 'Custom', default_model: settings.custom_speech.model, multi_key: false,
-      models: [{ id: settings.custom_speech.model, name: settings.custom_speech.model, languages: nova3, keyterms: false }],
+      models: settings.custom_speech.model ? [{ id: settings.custom_speech.model, name: settings.custom_speech.model, languages: nova3, keyterms: false }] : [],
       configured: !!settings.custom_speech.base_url, key_source: customKeys.has(customScope('speech', settings.custom_speech.base_url)) ? 'saved' : 'none' },
   ],
   refine: [
@@ -325,10 +335,10 @@ let history: HistoryItem[] = [
 function listHistory(q: HistoryQuery) {
   const term = q.search?.toLowerCase() ?? '';
   return history
-    .filter((h) => h.created_at < (q.before ?? Infinity))
+    .filter((h) => h.created_at < (q.before ?? Infinity) || (h.created_at === q.before && q.before_id !== undefined && h.id < q.before_id))
     .filter((h) =>
       q.filter === 'needs_attention'
-        ? h.status === 'interrupted' || h.status === 'failed'
+        ? h.status === 'interrupted' || h.status === 'failed' || h.delivery_status === 'failed'
         : q.filter === 'with_audio'
           ? h.audio_state === 'encoded'
           : true
@@ -338,7 +348,8 @@ function listHistory(q: HistoryQuery) {
         !term ||
         [h.final_text, h.raw_text, h.target_app].some((t) => t?.toLowerCase().includes(term))
     )
-    .slice(0, q.limit ?? 60);
+    .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+    .slice(0, Math.min(200, q.limit ?? 60));
 }
 
 let terms: Term[] = [
@@ -472,6 +483,7 @@ export function installMockBackend() {
         if (Object.entries(shortcuts).some(([a, c]) => a !== args.action && c === args.combo))
           throw new Error('Another Dictation HUD action uses that shortcut.');
         shortcuts[String(args.action)] = String(args.combo);
+        if (args.action === 'dictate') emit('shortcut://dictate', args.combo);
         return delay(undefined) as Promise<T>;
       }
       case 'quick_paste':
@@ -577,6 +589,14 @@ export function installMockBackend() {
       }
       case 'update_settings': {
         const patch = args.patch as Record<string, unknown>;
+        if ('openrouter_stt_model' in patch && !overview().stt.find((p) => p.id === 'openrouter')?.models.some((m) => m.id === patch.openrouter_stt_model)) {
+          throw new Error("Choose a model from OpenRouter's transcription catalog.");
+        }
+        if (typeof patch.stt_provider === 'string' && patch.stt_provider !== settings.stt_provider) {
+          otherSpeechLanguages.set(settings.stt_provider, settings.language);
+          settings.language = otherSpeechLanguages.get(patch.stt_provider) ?? 'en';
+          otherSpeechLanguages.delete(patch.stt_provider);
+        }
         const knownFields = Object.entries(patch).filter(([key]) => Object.prototype.hasOwnProperty.call(settings, key));
         Object.assign(settings, Object.fromEntries(knownFields));
         if (!overview().refine.some((p) => p.id === settings.ai_provider)) {
@@ -657,7 +677,7 @@ export function installMockBackend() {
           { id: 'w:3', name: 'Headset (AWEI Y669)', is_default: false },
         ]) as Promise<T>;
       case 'get_hotkey':
-        return delay('Ctrl+Shift+Alt+H') as Promise<T>;
+        return delay(shortcuts.dictate) as Promise<T>;
       case 'list_refine_models':
         if (!overview().refine.some((p) => p.id === args.provider)) throw new Error('Unknown refinement provider');
         return delay(
@@ -945,6 +965,8 @@ export function installMockBackend() {
           audio_bytes: 98_400,
           retention_days: settings.audio_retention_days,
         }) as Promise<T>;
+      case 'home_stats':
+        return delay({total_words: 48_210, words_per_minute: 118.4, current_streak: 9}) as Promise<T>;
       case 'insights': {
         const today = Math.floor((Date.now() - Number(args.tzOffsetMinutes) * 60_000) / 86_400_000);
         const days: [number, number][] = [];

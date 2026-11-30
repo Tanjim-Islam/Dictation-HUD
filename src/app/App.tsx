@@ -9,6 +9,7 @@ import { useSettings } from '@/features/settings/settings-context';
 import { useThemeSync } from '@/lib/theme';
 import { SettingsDialog, type SettingsSectionId } from '@/features/settings/SettingsDialog';
 import { checkForUpdates, startBackgroundChecks } from '@/features/settings/updater';
+import { DraftEditorProvider } from '@/features/history/DraftEditorProvider';
 import { HistoryPage } from '@/features/history/HistoryPage';
 import { InsightsPage } from '@/features/insights/InsightsPage';
 import { DictionaryPage } from '@/features/dictionary/DictionaryPage';
@@ -67,37 +68,39 @@ export function App() {
     <MotionConfig reducedMotion="user">
       <TooltipProvider delayDuration={400}>
         <SettingsProvider>
-          <ThemeSync />
-          <div className="flex h-full flex-col bg-frame">
-            <TitleBar sidebarOpen={sidebar} onToggleSidebar={toggleSidebar} />
-            <div className="flex min-h-0 flex-1">
-              <AnimatePresence initial={false}>
-                {sidebar && (
-                  <motion.div
-                    key="sidebar"
-                    initial={{ width: 0, opacity: 0 }}
-                    animate={{ width: 218, opacity: 1 }}
-                    exit={{ width: 0, opacity: 0 }}
-                    transition={transition.base}
-                    className="flex shrink-0 overflow-hidden"
-                  >
-                    <Sidebar items={NAV} active={page} onSelect={setPage} onOpenSettings={() => setSettingsOpen(true)} />
-                  </motion.div>
-                )}
-              </AnimatePresence>
-              <main className="mb-3 mr-3 min-w-0 flex-1 overflow-hidden rounded-[20px] border border-border/60 bg-panel" style={{ marginLeft: sidebar ? 0 : 12 }}>
-                <div className="h-full overflow-y-auto px-10 pb-10 pt-12">
-                  <AnimatePresence mode="wait" initial={false}>
-                    <motion.div key={page} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={transition.fast}>
-                      {PAGES[page]?.(setPage)}
+          <DraftEditorProvider>
+            <ThemeSync />
+            <div className="flex h-full flex-col bg-frame">
+              <TitleBar sidebarOpen={sidebar} onToggleSidebar={toggleSidebar} />
+              <div className="flex min-h-0 flex-1">
+                <AnimatePresence initial={false}>
+                  {sidebar && (
+                    <motion.div
+                      key="sidebar"
+                      initial={{ width: 0, opacity: 0 }}
+                      animate={{ width: 218, opacity: 1 }}
+                      exit={{ width: 0, opacity: 0 }}
+                      transition={transition.base}
+                      className="flex shrink-0 overflow-hidden max-md:max-w-14"
+                    >
+                      <Sidebar items={NAV} active={page} onSelect={setPage} onOpenSettings={() => setSettingsOpen(true)} />
                     </motion.div>
-                  </AnimatePresence>
-                </div>
-              </main>
+                  )}
+                </AnimatePresence>
+                <main className="mb-3 mr-3 min-w-0 flex-1 overflow-hidden rounded-[20px] border border-border/60 bg-panel" style={{ marginLeft: sidebar ? 0 : 12 }}>
+                  <div className="h-full overflow-y-auto px-4 pb-6 pt-6 md:px-10 md:pb-10 md:pt-12">
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.div key={page} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={transition.fast}>
+                        {PAGES[page]?.(setPage)}
+                      </motion.div>
+                    </AnimatePresence>
+                  </div>
+                </main>
+              </div>
             </div>
-          </div>
-          <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} section={section} onSectionChange={setSection} />
-          <Toaster />
+            <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} section={section} onSectionChange={setSection} />
+            <Toaster />
+          </DraftEditorProvider>
         </SettingsProvider>
       </TooltipProvider>
     </MotionConfig>

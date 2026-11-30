@@ -1,8 +1,19 @@
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
 #import <mach/mach.h>
+
+bool dh_microphone_authorized(void) {
+    @autoreleasepool {
+        AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+        if (status == AVAuthorizationStatusNotDetermined) {
+            [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) { (void)granted; }];
+        }
+        return status == AVAuthorizationStatusAuthorized;
+    }
+}
 
 void dh_sound(const void *bytes, size_t length) {
     NSData *data = [NSData dataWithBytes:bytes length:length];

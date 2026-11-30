@@ -18,7 +18,7 @@
   --border: 238 235 227;
   --border-strong: 226 222 211;
   --ink: 26 26 26;
-  --ink-muted: 108 107 106;
+  --ink-muted: 104 103 102;
   --ink-faint: 120 118 114;
   --track: 197 192 179;
   --accent: 26 92 92;
@@ -49,7 +49,7 @@
   --ink-muted: 157 156 152;
   --ink-faint: 128 127 123;
   --track: 82 82 79;
-  --accent: 64 160 148;
+  --accent: 78 180 167;
   --accent-soft: 22 54 50;
   --danger: 255 87 87;
   --danger-soft: 64 26 26;
@@ -101,6 +101,31 @@
   button {
     @apply select-none;
   }
+}
+
+.settings-content {
+  container-type: inline-size;
+}
+@container (max-width: 440px) {
+  .setting-row-layout {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.625rem;
+  }
+  .setting-row-layout > * { max-width: 100%; }
+  .elevenlabs-key-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.375rem 0.5rem;
+  }
+  .elevenlabs-key-row > svg { display: none; }
+  .elevenlabs-key-row > span {
+    grid-column: 1 / -1;
+    width: auto;
+    justify-self: start;
+    text-align: start;
+  }
+  .elevenlabs-key-row > button { grid-area: 1 / 2; }
 }
 
 /* Thin, quiet scrollbars. */

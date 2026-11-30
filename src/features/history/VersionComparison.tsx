@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { IS_MAC } from '@/lib/platform';
+import { applyKeyStatus, readKeyStatus } from '@/lib/provider-catalog';
 import {
   api,
   errorMessage,
@@ -47,6 +49,18 @@ function DiffText({ parts }: { parts: DiffPart[] }) {
   );
 }
 
+function retryDefaults(overview: ProvidersOverview, original: string, saved: string, language: string): RetryOptions | undefined {
+  const provider = overview.stt.find((p) => p.id !== original && p.configured && p.models.length > 0)
+    ?? overview.stt.find((p) => p.id === saved) ?? overview.stt[0];
+  if (!provider) return undefined;
+  const model = provider.models.find((m) => m.id === provider.default_model) ?? provider.models[0];
+  return {
+    provider: provider.id,
+    model: model?.id ?? '',
+    language: model?.languages.includes(language) ? language : (model?.languages[0] ?? 'multi'),
+  };
+}
+
 export function VersionComparison({
   detail: d,
   onChanged,
@@ -65,9 +79,10 @@ export function VersionComparison({
   const [comparison, setComparison] = useState<number | null>(null);
   const [working, setWorking] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [catalogLoading, setCatalogLoading] = useState(false);
   useEffect(() => {
     let alive = true;
-    Promise.all([api.providersOverview(), api.getSettings()])
+    Promise.all([IS_MAC ? api.providerCatalog() : api.providersOverview(), api.getSettings()])
       .then(async ([o, s]) => {
         const local = o.stt.find((p) => p.id === 'local' && p.configured);
         if (local) {
@@ -75,20 +90,16 @@ export function VersionComparison({
           o = { ...o, stt: o.stt.map((p) => p === local ? { ...p, configured: ready.size > 0, models: p.models.filter((m) => ready.has(m.id)) } : p) };
         }
         if (!alive) return;
+        const initial = retryDefaults(o, d.provider, s.stt_provider, d.language);
         setOverview(o);
-        const p =
-          o.stt.find((p) => p.id !== d.provider && p.configured) ??
-          o.stt.find((p) => p.id === s.stt_provider) ??
-          o.stt[0];
-        if (p) {
-          const model = p.models.find((m) => m.id === p.default_model) ?? p.models[0];
-          setOptions({
-            provider: p.id,
-            model: model?.id ?? '',
-            language: model?.languages.includes(d.language)
-              ? d.language
-              : (model?.languages[0] ?? 'multi'),
-          });
+        if (initial) setOptions(initial);
+        if (IS_MAC) {
+          void readKeyStatus().then((keys) => {
+            if (!alive) return;
+            setOverview((current) => current && applyKeyStatus(current, keys));
+            const available = retryDefaults(applyKeyStatus(o, keys), d.provider, s.stt_provider, d.language);
+            if (available) setOptions((previous) => previous === initial ? available : previous);
+          }).catch((error) => { if (alive) setLoadError(errorMessage(error)); });
         }
       })
       .catch((e) => alive && setLoadError(errorMessage(e)));
@@ -96,6 +107,33 @@ export function VersionComparison({
       alive = false;
     };
   }, [d.id, d.provider, d.language]);
+  const remoteCatalog = !!overview?.stt.find((p) => p.id === options.provider)?.remote_model_setting;
+  useEffect(() => {
+    if (!remoteCatalog) return;
+    let active = true;
+    setCatalogLoading(true);
+    const catalog = IS_MAC ? api.providerCatalog : api.providersOverview;
+    void catalog(false).then((next) => {
+      if (!active) return;
+      setLoadError('');
+      const provider = next.stt.find((p) => p.id === options.provider);
+      if (!provider) return;
+      // Keep the installed-model filter on Local when refreshing another catalog.
+      setOverview((current) => {
+        if (!current) return next;
+        const updated = applyKeyStatus(next, current).stt.find((p) => p.id === provider.id);
+        return { ...current, speech_catalog_error: next.speech_catalog_error, stt: current.stt.map(p => p.id === provider.id && updated ? updated : p) };
+      });
+
+      setOptions((previous) => {
+        if (previous.provider !== provider.id || provider.models.some((m) => m.id === previous.model)) return previous;
+        const model = provider.models.find((m) => m.id === provider.default_model);
+        return { ...previous, model: model?.id ?? '', language: model?.languages.includes(previous.language) ? previous.language : 'multi' };
+      });
+    }).catch((e) => { if (active) setLoadError(errorMessage(e)); })
+      .finally(() => { if (active) setCatalogLoading(false); });
+    return () => { active = false; };
+  }, [options.provider, remoteCatalog]);
   const selected = d.versions.find((v) => v.id === d.selected_version_id);
   const other =
     d.versions.find((v) => v.id === comparison && v.id !== selected?.id) ??
@@ -130,7 +168,7 @@ export function VersionComparison({
       </p>
       {d.audio_state === 'encoded' && (
         <div className="mt-3 space-y-2 rounded-xl border border-border p-3">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid gap-2 sm:grid-cols-2">
             <Select
               value={options.provider}
               onValueChange={(id) => {
@@ -153,7 +191,7 @@ export function VersionComparison({
                 {overview?.stt.map((p) => (
                   <SelectItem key={p.id} value={p.id} disabled={!p.configured}>
                     {p.name}
-                    {!p.configured ? ' (set up in Settings)' : ''}
+                    {!p.configured && (p.key_source === 'pending' ? ' (checking Keychain)' : ' (set up in Settings)')}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -170,9 +208,9 @@ export function VersionComparison({
                     : (m?.languages[0] ?? 'multi'),
                 });
               }}
-              disabled={busy}
+              disabled={busy || !provider?.models.length}
             >
-              <SelectTrigger aria-label="Retry speech model">
+              <SelectTrigger aria-label="Retry speech model" title={model?.name} className="h-auto min-h-9 py-1.5 [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]">
                 <SelectValue placeholder="Speech model" />
               </SelectTrigger>
               <SelectContent>
@@ -188,7 +226,7 @@ export function VersionComparison({
             <Select
               value={options.language}
               onValueChange={(language) => setOptions({ ...options, language })}
-              disabled={busy}
+              disabled={busy || !model}
             >
               <SelectTrigger aria-label="Retry language" className="flex-1">
                 <SelectValue placeholder="Language" />
@@ -214,16 +252,19 @@ export function VersionComparison({
               {working ? 'Working…' : 'Try recording'}
             </Button>
           </div>
-          {loadError && (
+          {remoteCatalog && provider?.models.length === 0 && !overview?.speech_catalog_error && (
+            <p role="status" className="text-xs text-ink-muted">{catalogLoading ? 'Loading transcription models…' : 'No transcription models are available.'}</p>
+          )}
+          {(loadError || (remoteCatalog && overview?.speech_catalog_error)) && (
             <p role="alert" className="text-xs text-danger">
-              {loadError}
+              {loadError || overview?.speech_catalog_error}
             </p>
           )}
         </div>
       )}
       {other && (
         <>
-          <div className="mt-3 grid grid-cols-2 gap-3">
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <div className="min-w-0 rounded-xl border border-border p-3">
               <div className="mb-3 text-xs font-medium text-ink-muted">
                 Kept version{selected ? ` · #${d.versions.indexOf(selected) + 1}` : ''}
@@ -232,7 +273,7 @@ export function VersionComparison({
             </div>
             <div className="min-w-0 rounded-xl border border-border p-3">
               <Select value={String(other.id)} onValueChange={(v) => setComparison(Number(v))}>
-                <SelectTrigger aria-label="Comparison version" className="mb-3 h-8 text-xs">
+                <SelectTrigger aria-label="Comparison version" className="mb-3 h-auto min-h-8 py-1 text-xs [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

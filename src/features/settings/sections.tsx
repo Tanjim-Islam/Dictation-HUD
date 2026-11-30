@@ -1,5 +1,6 @@
-import { credentialStore } from '@/lib/platform';
-import { useCallback, useEffect, useState } from 'react';
+import { applyKeyStatus, readKeyStatus } from '@/lib/provider-catalog';
+import { credentialStore, IS_MAC } from '@/lib/platform';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Check, ChevronsUpDown } from 'lucide-react';
 import { getVersion } from '@tauri-apps/api/app';
@@ -27,14 +28,43 @@ import type { Theme } from '@/lib/api';
 
 const DEFAULT_DEVICE = '__default__';
 
-function useProviders() {
+function useProviders(speechProvider?: string) {
   const [overview, setOverview] = useState<ProvidersOverview | null>(null);
-  const reload = useCallback(async () => {
-    try { setOverview(await api.providersOverview()); }
-    catch (e) { toast.error('Could not load providers', { description: errorMessage(e) }); }
-  }, []);
-  useEffect(() => { void reload(); }, [reload]);
-  return { overview, reload };
+  const [fetching, setFetching] = useState(false);
+  const request = useRef(0);
+  const reload = useCallback(async (force = false) => {
+    const id = ++request.current;
+    setFetching(true);
+    try {
+      const catalog = IS_MAC ? api.providerCatalog : api.providersOverview;
+      let current = await catalog();
+      if (id !== request.current) return;
+      setOverview(current);
+      if (current.stt.find((provider) => provider.id === speechProvider)?.remote_model_setting) {
+        current = await catalog(force);
+        if (id !== request.current) return;
+        setOverview(current);
+      }
+      if (IS_MAC) {
+        void readKeyStatus().then((keys) => {
+          if (request.current !== id) return;
+          setOverview(applyKeyStatus(current, keys));
+        }).catch((e) => {
+          if (id === request.current) toast.error('Could not read provider key status', { description: errorMessage(e) });
+        });
+      }
+    } catch (e) {
+      if (id === request.current) toast.error('Could not load providers', { description: errorMessage(e) });
+    } finally {
+      if (id === request.current) setFetching(false);
+    }
+  }, [speechProvider]);
+  useEffect(() => {
+    const generation = request;
+    void reload();
+    return () => { ++generation.current; };
+  }, [reload]);
+  return { overview, reload, fetching };
 }
 
 export function GeneralSection() {
@@ -189,17 +219,19 @@ export function AudioSection() {
 
 export function SpeechSection() {
   const { settings, update } = useSettings();
-  const { overview, reload } = useProviders();
+  const { overview, reload, fetching } = useProviders(settings?.stt_provider);
   const local = useLocalStt();
   if (!settings || !overview) return <Spinner />;
 
   const provider = overview.stt.find((p) => p.id === settings.stt_provider) ?? overview.stt[0];
-  const modelKey = provider.id === 'elevenlabs' ? 'elevenlabs_model' : provider.id === 'local' ? 'local_stt_model' : 'deepgram_model';
-  const modelId = settings[modelKey];
-  const model = provider.models.find((m) => m.id === modelId) ?? provider.models.find((m) => m.id === provider.default_model)!;
-  const languages = sortLanguages(model.languages);
-  const langSupported = model.languages.includes(settings.language) || model.languages.includes(settings.language.split('-')[0]);
-  const otherModelWithLang = provider.models.find((m) => m.id !== model.id && m.languages.includes(settings.language));
+  const remoteCatalog = !!provider.remote_model_setting;
+  const modelKey = provider.remote_model_setting ?? (provider.id === 'elevenlabs' ? 'elevenlabs_model' : provider.id === 'local' ? 'local_stt_model' : 'deepgram_model');
+  const modelId = provider.id === 'custom' ? settings.custom_speech.model : settings[modelKey];
+  const model = provider.models.find((m) => m.id === modelId) ?? (remoteCatalog ? undefined : provider.models.find((m) => m.id === provider.default_model));
+  const languages = sortLanguages(model?.languages ?? []);
+  const baseLanguage = settings.language.split('-')[0];
+  const selectedLanguage = languages.includes(settings.language) ? settings.language : languages.find((code) => code === baseLanguage) ?? '';
+  const otherModelWithLang = provider.models.find((m) => m.id !== model?.id && m.languages.includes(settings.language));
 
   return (
     <>
@@ -212,7 +244,7 @@ export function SpeechSection() {
             </SelectTrigger>
             <SelectContent>
               {overview.stt.map((p) => (
-                <SelectItem key={p.id} value={p.id} hint={p.configured ? undefined : p.id === 'custom' ? 'Set up' : p.id === 'local' ? 'No model' : 'No key'}>
+                <SelectItem key={p.id} value={p.id} hint={p.configured || p.key_source === 'pending' ? undefined : p.id === 'custom' ? 'Set up' : p.id === 'local' ? 'No model' : 'No key'}>
                   {p.name}
                 </SelectItem>
               ))}
@@ -220,12 +252,12 @@ export function SpeechSection() {
           </Select>
         } />
         {provider.id === 'custom' ? <CustomConnectionFields operation="speech" saved={settings.custom_speech} keySource={provider.key_source} onChanged={reload} /> :
-        <Row title="Model" control={provider.id === 'local' && local.models ? (
-          <LocalModelSelect models={local.models} value={model.id} onChange={(v) => update({ local_stt_model: v })} />
+        <Row title="Model" description={remoteCatalog ? `${provider.name} transcribes the recording when you finish.` : undefined} control={provider.id === 'local' && local.models ? (
+          <LocalModelSelect models={local.models} value={model?.id ?? ''} onChange={(v) => update({ local_stt_model: v })} />
         ) : (
-          <Select value={model.id} onValueChange={(v) => update({ [modelKey]: v })}>
-            <SelectTrigger className="w-[200px]" aria-label="Speech model">
-              <SelectValue />
+          <Select disabled={provider.models.length === 0} value={model?.id ?? ''} onValueChange={(v) => update({ [modelKey]: v })}>
+            <SelectTrigger className={remoteCatalog ? "h-auto min-h-9 w-[280px] max-w-full py-2 [&>span]:whitespace-normal [&>span]:break-words" : "w-[200px] max-w-full"} aria-label="Speech model" title={model?.name}>
+              <SelectValue placeholder="Choose a model" />
             </SelectTrigger>
             <SelectContent>
               {provider.models.map((m) => (
@@ -235,10 +267,16 @@ export function SpeechSection() {
               ))}
             </SelectContent>
           </Select>
-        )} />}
-        <Row title="Language" description={provider.id === 'custom' ? 'Choose a language your model supports, or let it detect the language.' : `${model.languages.length - (model.languages.includes('multi') ? 1 : 0)} languages on ${model.name}.`} control={
-          <Select value={langSupported ? settings.language : undefined} onValueChange={(v) => update({ language: v })}>
-            <SelectTrigger className="w-[240px]" aria-label="Dictation language">
+        )}>
+          {remoteCatalog && <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" disabled={fetching} onClick={() => void reload(true)}>{fetching ? 'Loading models…' : 'Refresh models'}</Button>
+            {overview.speech_catalog_error ? <p role="alert" className="text-sm text-danger">{overview.speech_catalog_error}</p> :
+              !fetching && provider.models.length === 0 && <Hint>No transcription models are available.</Hint>}
+          </div>}
+        </Row>}
+        {model && <Row title="Language" description={remoteCatalog || provider.id === 'custom' ? 'Choose a language your model supports, or let it detect the language.' : `${model.languages.length - (model.languages.includes('multi') ? 1 : 0)} languages on ${model.name}.`} control={
+          <Select value={selectedLanguage} onValueChange={(v) => update({ language: v })}>
+            <SelectTrigger className="h-auto min-h-9 w-[240px] max-w-full py-2 [&>span]:whitespace-normal [&>span]:break-words" aria-label="Dictation language">
               <SelectValue placeholder="Not supported by this model" />
             </SelectTrigger>
             <SelectContent>
@@ -250,7 +288,7 @@ export function SpeechSection() {
             </SelectContent>
           </Select>
         }>
-          {!langSupported && (
+          {!selectedLanguage && (
             <div className="flex items-center gap-3">
               <Hint tone="warning">{languageLabel(settings.language)} is not available on {model.name}.</Hint>
               {otherModelWithLang && (
@@ -260,7 +298,7 @@ export function SpeechSection() {
               )}
             </div>
           )}
-        </Row>
+        </Row>}
         {provider.id === 'local' && <ModelsFolderRow onChanged={local.reload} />}
       </Group>
 
@@ -275,7 +313,7 @@ export function SpeechSection() {
                 <ElevenLabsPool />
               </Row>
             ) : (
-              <Row title={<span className="flex items-center gap-2">{provider.name} <KeySourceBadge source={provider.key_source} /></span>} description={`Stored in ${credentialStore}. It never leaves the backend.`}>
+              <Row title={<span className="flex items-center gap-2">{provider.name} <KeySourceBadge source={provider.key_source} /></span>} description={remoteCatalog ? `Speech and AI refinement share this key in ${credentialStore}.` : `Stored in ${credentialStore}. It never leaves the backend.`}>
                 <SecretField provider={provider.id} name={provider.name} source={provider.key_source} onChanged={reload} />
               </Row>
             )}
@@ -300,14 +338,14 @@ function ModelPicker({ provider, value, onChange }: { provider: string; value: s
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label="AI model"
-          className="flex h-9 w-[300px] items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 text-left text-[14px] hover:border-border-strong"
+          aria-label={`AI model, ${value}`}
+          className="flex h-9 w-[300px] max-w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 text-left text-[14px] hover:border-border-strong"
         >
           <span className="truncate">{value}</span>
           <ChevronsUpDown className="size-4 shrink-0 text-ink-muted" strokeWidth={1.75} />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[360px] p-0">
+      <PopoverContent align="end" className="w-[360px] max-w-[calc(100vw-24px)] p-0">
         <Command>
           <CommandInput placeholder="Search or type a model id" value={query} onValueChange={setQuery} />
           <CommandList>

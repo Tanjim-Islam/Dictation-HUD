@@ -130,15 +130,21 @@ async fn run(
     )
     .await;
   };
-  let options = match adapter
-    .descriptor()
-    .resolve(&cfg.model, &cfg.language, cfg.keyterms.clone())
-  {
+  let options = match adapter.resolve(&cfg.model, &cfg.language, cfg.keyterms.clone()) {
     Ok(o) => o,
     Err(e) => return report(&session, id, EngineEvent::Failed(e.to_engine())).await,
   };
 
   // 1. Microphone first: speech is captured and buffered before the provider connects.
+  #[cfg(target_os = "macos")]
+  if cfg.capture.synthetic.is_none() {
+    extern "C" {
+      fn dh_microphone_authorized() -> bool;
+    }
+    if !unsafe { dh_microphone_authorized() } {
+      return report(&session, id, EngineEvent::Failed(EngineError::MicrophonePermission)).await;
+    }
+  }
   let _activity = adapter.activity_guard();
   let (audio_tx, audio_rx) = mpsc::channel::<AudioMsg>(PROVIDER_QUEUE);
   let levels = Arc::new(LevelMeter::default());

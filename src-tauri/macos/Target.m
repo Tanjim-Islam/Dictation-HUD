@@ -36,6 +36,16 @@ static id appElement(pid_t pid) {
     return CFBridgingRelease(app);
 }
 static NSRunningApplication *front(void) { return NSWorkspace.sharedWorkspace.frontmostApplication; }
+static id pasteField(id app) {
+    id field = attr(app, kAXFocusedUIElementAttribute);
+    NSString *role = stringAttr(field, kAXRoleAttribute);
+    if (!role.length) return nil;
+    // A web view or pane can stay focused while the actual text field changes.
+    if ([@[@"AXApplication", @"AXWindow", @"AXSheet", @"AXWebArea", @"AXGroup",
+           @"AXScrollArea", @"AXSplitGroup"] containsObject:role] &&
+        ![attr(field, CFSTR("AXEditable")) boolValue] && !attr(field, kAXSelectedTextRangeAttribute)) return nil;
+    return field;
+}
 static id frontWindow(void) {
     NSRunningApplication *app = front();
     return app ? attr(appElement(app.processIdentifier), kAXFocusedWindowAttribute) : nil;
@@ -48,6 +58,9 @@ static char *json(id object) {
 void dh_request_access(void) {
     if (!AXIsProcessTrusted()) AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES});
 }
+bool dh_has_access(void) {
+    return AXIsProcessTrusted();
+}
 static NSDictionary *describe(NSRunningApplication *app) {
     if (!app || !AXIsProcessTrusted()) return nil;
     id window = attr(appElement(app.processIdentifier), kAXFocusedWindowAttribute);
@@ -55,7 +68,7 @@ static NSDictionary *describe(NSRunningApplication *app) {
     NSString *bundle = app.bundleIdentifier;
     NSString *kind = app.processIdentifier == getpid() ? @"own_app" :
         ([@[@"com.apple.dock", @"com.apple.systemuiserver", @"com.apple.controlcenter"] containsObject:bundle ?: @""] ? @"shell" : @"app");
-    id field = attr(appElement(app.processIdentifier), kAXFocusedUIElementAttribute);
+    id field = pasteField(appElement(app.processIdentifier));
     return @{@"hwnd":identity(window), @"pid":@(app.processIdentifier), @"title":stringAttr(window, kAXTitleAttribute),
              @"process":app.localizedName ?: @"", @"class_name":bundle ?: @"", @"kind":kind,
              @"thread_id":@0, @"focus_hwnd":identity(field), @"elevated_mismatch":@NO};

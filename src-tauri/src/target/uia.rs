@@ -129,6 +129,31 @@ unsafe fn selected_tab_in(uia: &IUIAutomation, hwnd: isize) -> Option<TabPos> {
   None
 }
 
+/// Read the focused field without walking a potentially large browser tab tree.
+pub fn focus_identity() -> Option<FocusSnapshot> {
+  with_uia(Duration::from_millis(350), |uia| unsafe {
+    // Chromium may initially expose its host pane while it initializes accessibility.
+    // A pane can contain multiple edit controls, so its ID cannot identify the destination.
+    for attempt in 0..12 {
+      let el = uia.GetFocusedElement().ok()?;
+      let kind = el.CurrentControlType().ok()?;
+      if kind != windows::Win32::UI::Accessibility::UIA_PaneControlTypeId
+        && kind != windows::Win32::UI::Accessibility::UIA_WindowControlTypeId
+      {
+        return Some(FocusSnapshot {
+          runtime_id: runtime_id(&el),
+          secure: secure(&el),
+          tab: None,
+        });
+      }
+      if attempt < 11 {
+        std::thread::sleep(Duration::from_millis(18));
+      }
+    }
+    None
+  })
+}
+
 /// Focused control identity, secure-field flag, and selected tab of the target window.
 pub fn focus_snapshot(hwnd: isize) -> Option<FocusSnapshot> {
   with_uia(Duration::from_millis(400), move |uia| unsafe {
@@ -206,7 +231,9 @@ pub fn cursor_field_matches(id: &[i32]) -> bool {
   let id = id.to_vec();
   with_uia(Duration::from_millis(150), move |uia| unsafe {
     let el = uia.GetFocusedElement().ok()?;
-    Some(!el.CurrentIsPassword().ok()?.as_bool() && !secure(&el) && runtime_id(&el) == id)
+    let matches = runtime_id(&el) == id;
+    let password = el.CurrentIsPassword().ok()?.as_bool() || secure(&el);
+    Some(!password && matches)
   }) == Some(true)
 }
 

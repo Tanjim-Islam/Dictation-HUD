@@ -19,7 +19,7 @@ use crate::services::Services;
 use crate::settings::SettingsPatch;
 use crate::{commands, settings};
 
-const TRAY_ID: &str = "main";
+pub(crate) const TRAY_ID: &str = "main";
 const TRAY_ON_DARK: &[u8] = include_bytes!("../icons/tray-light.png");
 const TRAY_ON_LIGHT: &[u8] = include_bytes!("../icons/tray-dark.png");
 const WINDOW_ON_DARK: &[u8] = include_bytes!("../icons/window-light.png");
@@ -279,10 +279,14 @@ fn paste_last(app: &AppHandle) {
 }
 
 pub fn build(app: &tauri::App, on_quit: fn(&AppHandle)) -> tauri::Result<()> {
+  let icon = app
+    .default_window_icon()
+    .cloned()
+    .ok_or_else(|| tauri::Error::AssetNotFound("tray icon".into()))?;
   let menu = build_menu(app.handle())?;
   TrayIconBuilder::with_id(TRAY_ID)
     .tooltip("Dictation HUD")
-    .icon(app.default_window_icon().cloned().expect("app icon"))
+    .icon(icon)
     .menu(&menu)
     .show_menu_on_left_click(false)
     .on_tray_icon_event(|tray, event| match event {

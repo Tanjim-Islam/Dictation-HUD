@@ -1,8 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './styles/globals.css';
-import { App } from './app/App';
-import { FlowBar } from './windows/flowbar/FlowBar';
 import { applyCachedTheme } from './lib/theme';
 
 // Legacy mirror of audio flags; settings are owned by Rust now.
@@ -23,7 +21,8 @@ async function start() {
     const { installMockBackend } = await import('./dev/mockBackend');
     installMockBackend();
   }
-  ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode>{isFlowBar ? <FlowBar /> : <App />}</React.StrictMode>);
+  const WindowView = isFlowBar ? (await import('./windows/flowbar/FlowBar')).FlowBar : (await import('./app/App')).App;
+  ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><WindowView /></React.StrictMode>);
 }
 
 start();

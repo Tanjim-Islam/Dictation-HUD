@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as _;
 
 use tokio_util::sync::CancellationToken;
@@ -41,7 +41,18 @@ pub async fn get_settings(app: AppHandle) -> Result<Settings, String> {
 }
 
 #[tauri::command]
-pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Settings, String> {
+pub async fn update_settings(
+  app: AppHandle,
+  services: State<'_, Services>,
+  patch: SettingsPatch,
+) -> Result<Settings, String> {
+  if patch
+    .openrouter_stt_model
+    .as_deref()
+    .is_some_and(|m| !services.openrouter_speech.has_model(m))
+  {
+    return Err("Choose a model from OpenRouter's transcription catalog.".into());
+  }
   apply_settings_patch(&app, patch)
 }
 
@@ -98,6 +109,7 @@ pub fn apply_settings_patch(app: &AppHandle, patch: SettingsPatch) -> Result<Set
 pub struct SttProviderView {
   #[serde(flatten)]
   pub descriptor: ProviderDescriptor,
+  pub remote_model_setting: Option<&'static str>,
   pub configured: bool,
   pub key_source: KeySource,
 }
@@ -117,14 +129,41 @@ pub struct RefineProviderView {
 #[derive(Serialize)]
 pub struct ProvidersOverview {
   pub stt: Vec<SttProviderView>,
+  pub speech_catalog_error: Option<String>,
   pub refine: Vec<RefineProviderView>,
 }
 
 #[tauri::command]
-pub async fn providers_overview(app: AppHandle, services: State<'_, Services>) -> Result<ProvidersOverview, String> {
-  let settings = settings::load(&app);
+pub async fn providers_overview(
+  app: AppHandle,
+  services: State<'_, Services>,
+  refresh_transcription_models: Option<bool>,
+  catalog_only: Option<bool>,
+) -> Result<ProvidersOverview, String> {
+  let speech_catalog_error = match refresh_transcription_models {
+    Some(force) => services.openrouter_speech.refresh(&app, force).await.err(),
+    None => None,
+  };
+  tauri::async_runtime::spawn_blocking(move || {
+    build_providers_overview(&app, catalog_only.unwrap_or(false), speech_catalog_error)
+  })
+  .await
+  .map_err(|_| "Could not load the provider catalog.".to_owned())
+}
+
+// The user can leave a macOS Keychain sheet open indefinitely. Return public
+// provider metadata separately so that model and language settings remain usable.
+fn build_providers_overview(
+  app: &AppHandle,
+  catalog_only: bool,
+  speech_catalog_error: Option<String>,
+) -> ProvidersOverview {
+  let services = app.state::<Services>();
+  let settings = settings::load(app);
   let custom_source = |operation: Operation| {
-    if operation
+    if catalog_only {
+      KeySource::Pending
+    } else if operation
       .config(&settings)
       .key(operation, services.secrets.as_ref())
       .is_ok_and(|key| key.is_some())
@@ -142,7 +181,9 @@ pub async fn providers_overview(app: AppHandle, services: State<'_, Services>) -
     .map(|a| {
       let descriptor = a.descriptor();
       let key_source = match descriptor.id.as_str() {
+        "deepgram" | "elevenlabs" | "openrouter" if catalog_only => KeySource::Pending,
         "custom" => custom_source(Operation::Speech),
+        "openrouter" => services.key_source(names::OPENROUTER, "OPENROUTER_API_KEY"),
         "deepgram" => services.key_source(names::DEEPGRAM, "DEEPGRAM_API_KEY"),
         "elevenlabs" => {
           let v = services.pool.view();
@@ -157,7 +198,8 @@ pub async fn providers_overview(app: AppHandle, services: State<'_, Services>) -
         _ => KeySource::None,
       };
       SttProviderView {
-        configured: a.configured(),
+        configured: (!catalog_only || matches!(descriptor.id.as_str(), "local" | "custom")) && a.configured(),
+        remote_model_setting: a.remote_model_setting(),
         key_source,
         descriptor,
       }
@@ -187,11 +229,15 @@ pub async fn providers_overview(app: AppHandle, services: State<'_, Services>) -
         installed: true,
       },
       None => {
-        let key_source = services.key_source(p.secret, p.env);
+        let key_source = if catalog_only {
+          KeySource::Pending
+        } else {
+          services.key_source(p.secret, p.env)
+        };
         RefineProviderView {
           id: p.id,
           name: p.name,
-          configured: key_source != KeySource::None,
+          configured: matches!(key_source, KeySource::Saved | KeySource::DevEnv),
           key_source,
           local: false,
           installed: true,
@@ -199,7 +245,11 @@ pub async fn providers_overview(app: AppHandle, services: State<'_, Services>) -
       }
     })
     .collect();
-  Ok(ProvidersOverview { stt, refine })
+  ProvidersOverview {
+    stt,
+    refine,
+    speech_catalog_error,
+  }
 }
 
 fn secret_name(provider: &str) -> Result<&'static str, String> {

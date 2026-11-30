@@ -64,12 +64,12 @@ function KeyRow({ k, onRemove }: { k: PoolKey; onRemove: (id: string) => void })
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, height: 0, marginTop: 0, paddingTop: 0, paddingBottom: 0 }}
       transition={transition.base}
-      className={cn('flex items-center gap-3 overflow-hidden px-3 py-2.5', !k.active && 'opacity-55')}
+      className="elevenlabs-key-row flex items-center gap-3 px-3 py-2.5"
     >
       <KeyRound className="size-4 shrink-0 text-ink-faint" strokeWidth={1.75} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span className="text-[14px] font-medium text-ink">{k.label}</span>
+          <span className="truncate text-[14px] font-medium text-ink">{k.label}</span>
           <span className="truncate font-mono text-xs tracking-wider text-ink-faint">••••••••</span>
         </div>
         {k.last_error && k.status !== 'usable' && <div className="truncate text-xs text-ink-muted">{k.last_error}</div>}
@@ -113,8 +113,8 @@ function AddKeyForm({ onDone, autoFocus, cancellable = true, multi }: { onDone: 
     }
   }
   return (
-    <div className="flex items-center gap-2">
-      <div className="relative min-w-0 flex-1">
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative min-w-32 flex-1">
         <KeyRound className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" strokeWidth={1.75} />
         <Input
           ref={ref}
@@ -233,9 +233,9 @@ export function ElevenLabsPool() {
 
       {hasKeys && (
         <div className="rounded-xl border border-border bg-card px-4 py-3">
-          <div className="flex items-baseline gap-2">
+          <div className="flex flex-wrap items-baseline gap-2">
             <span className="text-[13px] font-medium text-ink-muted">{pool.multi ? 'Combined credits' : 'Credits'}</span>
-            <span className="ml-auto flex items-center gap-1.5 text-xs text-ink-faint">
+            <span className="ml-auto flex items-center gap-1.5 text-xs text-ink-muted">
               <span className="relative flex size-1.5">
                 <span className="absolute inline-flex size-full animate-ping rounded-full bg-success/60" />
                 <span className="relative inline-flex size-1.5 rounded-full bg-success" />
@@ -248,10 +248,10 @@ export function ElevenLabsPool() {
               </Button>
             </Tooltip>
           </div>
-          <div className="mt-1 flex items-baseline gap-1.5">
-            <motion.span key={pool.total_remaining} initial={{ opacity: 0.4 }} animate={{ opacity: 1 }} className="font-display text-[28px] leading-8 tabular-nums text-ink">
+          <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
+            <span className="font-display text-[28px] leading-8 tabular-nums text-ink">
               {formatNumber(pool.total_remaining)}
-            </motion.span>
+            </span>
             <span className="text-[15px] tabular-nums text-ink-muted">/ {formatNumber(pool.total_limit)}</span>
           </div>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-strong">
@@ -270,7 +270,7 @@ export function ElevenLabsPool() {
           {!hasKeys || adding ? (
             <AddKeyForm onDone={() => setAdding(false)} autoFocus={adding} cancellable={hasKeys} multi={pool.multi} />
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="secondary" onClick={() => setAdding(true)}>
                 Replace key
               </Button>
@@ -295,12 +295,12 @@ export function ElevenLabsPool() {
                 <AddKeyForm onDone={() => setAdding(false)} autoFocus={adding} cancellable={hasKeys} multi={pool.multi} />
               </motion.div>
             ) : (
-              <motion.div key="actions" layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center justify-between gap-2">
-                <Button variant="secondary" onClick={() => setAdding(true)}>
+              <motion.div key="actions" layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex flex-wrap items-center justify-between gap-2">
+                <Button variant="secondary" className="h-auto min-h-9 max-w-full whitespace-normal py-2" onClick={() => setAdding(true)}>
                   <Plus strokeWidth={2} />
                   Add one more API key
                 </Button>
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                   {refusedCount > 0 && (
                     <Button variant="danger-ghost" onClick={() => setConfirmRefused(true)}>
                       <Ban strokeWidth={1.75} />

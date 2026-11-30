@@ -20,30 +20,22 @@ pub struct CustomSpeech {
 
 impl SttAdapter for CustomSpeech {
   fn descriptor(&self) -> ProviderDescriptor {
-    let configured_model = self.config.model.clone();
-    let model = if configured_model.is_empty() {
-      "whisper-1".into()
-    } else {
-      configured_model
-    };
-    let mut codes: Vec<_> = languages::ELEVENLABS_SCRIBE_V2
-      .iter()
-      .map(|(code, _)| *code)
-      .chain(languages::DEEPGRAM_NOVA3.iter().copied())
-      .collect();
-    codes.sort_unstable();
-    codes.dedup();
+    let model = &self.config.model;
     ProviderDescriptor {
       id: "custom".into(),
       name: "Custom".into(),
       default_model: model.clone(),
       multi_key: false,
-      models: vec![ModelInfo {
-        id: model.clone(),
-        name: model,
-        languages: codes.into_iter().map(String::from).collect(),
-        keyterms: false,
-      }],
+      models: if model.is_empty() {
+        Vec::new()
+      } else {
+        vec![ModelInfo {
+          id: model.clone(),
+          name: model.clone(),
+          languages: batch_languages(),
+          keyterms: false,
+        }]
+      },
     }
   }
 
@@ -51,49 +43,67 @@ impl SttAdapter for CustomSpeech {
     self.config.endpoint(Operation::Speech).is_ok()
   }
 
-  fn spawn(&self, mut ctx: StreamCtx) {
+  fn spawn(&self, ctx: StreamCtx) {
     let config = self.config.clone();
     let secrets = self.secrets.clone();
-    tauri::async_runtime::spawn(async move {
-      let key = match config.key(Operation::Speech, secrets.as_ref()) {
-        Ok(key) => key,
-        Err(message) => {
-          ctx.emit(SttEvent::Failed(ProviderError::Protocol(message))).await;
-          return;
-        }
-      };
-      let cancellation = ctx.cancel.clone();
-      let result = tokio::select! {
-        biased;
-        _ = cancellation.cancelled() => return,
-        result = transcribe(&mut ctx, &config, key) => result,
-      };
-      match result {
-        Ok(text) => {
-          if !text.trim().is_empty() {
-            ctx.emit(SttEvent::Final(text)).await;
-          }
-          ctx.emit(SttEvent::Finalized).await;
-        }
-        Err(e) => ctx.emit(SttEvent::Failed(e)).await,
-      }
+    let url = config
+      .endpoint(Operation::Speech)
+      .map_err(|e| ProviderError::Protocol(e.into()));
+    let url = if ctx.options.model == config.model {
+      url
+    } else {
+      Err(ProviderError::Protocol(
+        "The speech model changed. Start the recording again.".into(),
+      ))
+    };
+    spawn_batch(ctx, url, move || {
+      config
+        .key(Operation::Speech, secrets.as_ref())
+        .map_err(ProviderError::Protocol)
     });
   }
+}
+
+pub(super) fn batch_languages() -> Vec<String> {
+  let mut codes: Vec<_> = languages::ELEVENLABS_SCRIBE_V2
+    .iter()
+    .map(|(code, _)| *code)
+    .chain(languages::DEEPGRAM_NOVA3.iter().copied())
+    .collect();
+  codes.sort_unstable();
+  codes.dedup();
+  codes.into_iter().map(String::from).collect()
+}
+
+pub(super) fn spawn_batch(
+  mut ctx: StreamCtx,
+  url: Result<url::Url, ProviderError>,
+  key: impl FnOnce() -> Result<Option<String>, ProviderError> + Send + 'static,
+) {
+  tauri::async_runtime::spawn(async move {
+    let cancellation = ctx.cancel.clone();
+    let result = tokio::select! {
+      biased;
+      _ = cancellation.cancelled() => return,
+      result = async {transcribe(&mut ctx, url?, key()?).await} => result,
+    };
+    match result {
+      Ok(text) => {
+        if !text.trim().is_empty() {
+          ctx.emit(SttEvent::Final(text)).await;
+        }
+        ctx.emit(SttEvent::Finalized).await;
+      }
+      Err(e) => ctx.emit(SttEvent::Failed(e)).await,
+    }
+  });
 }
 
 fn recording_error(_: impl std::fmt::Display) -> ProviderError {
   ProviderError::Protocol("Could not stage audio for transcription.".into())
 }
 
-async fn transcribe(ctx: &mut StreamCtx, config: &Connection, key: Option<String>) -> Result<String, ProviderError> {
-  let url = config
-    .endpoint(Operation::Speech)
-    .map_err(|e| ProviderError::Protocol(e.into()))?;
-  if ctx.options.model != config.model {
-    return Err(ProviderError::Protocol(
-      "The speech model changed. Start the recording again.".into(),
-    ));
-  }
+async fn transcribe(ctx: &mut StreamCtx, url: url::Url, key: Option<String>) -> Result<String, ProviderError> {
   let mut file = tempfile::tempfile().map_err(recording_error)?;
   let mut wav =
     hound::WavWriter::new(BufWriter::new(&mut file), crate::audio::recording::wav_spec()).map_err(recording_error)?;
@@ -117,7 +127,7 @@ async fn transcribe(ctx: &mut StreamCtx, config: &Connection, key: Option<String
   file.rewind().map_err(recording_error)?;
   let len = file.metadata().map_err(recording_error)?.len();
   let part = Part::stream_with_length(tokio::fs::File::from_std(file), len);
-  upload(url, key, &config.model, &ctx.options.language, part).await
+  upload(url, key, &ctx.options.model, &ctx.options.language, part).await
 }
 
 async fn upload(

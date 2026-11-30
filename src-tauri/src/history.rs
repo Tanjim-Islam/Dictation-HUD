@@ -326,7 +326,24 @@ pub async fn history_recover(app: AppHandle, busy: State<'_, Busy>, id: String) 
   let raw = row.session.raw_text.clone().unwrap_or_default();
   let has_final = row.session.final_text.as_deref().is_some_and(|t| !t.trim().is_empty());
   let incomplete = matches!(row.session.status.as_str(), status::FAILED | status::INTERRUPTED);
-  let r = if incomplete && row.audio_state.as_deref() == Some("encoded") {
+  let r = if has_final && row.session.delivery_status.as_deref() == Some("failed") && !incomplete {
+    let text = row.session.final_text.as_deref().unwrap_or_default();
+    if db.recover_draft_delivery(&id, text)? {
+      let _ = app.emit(crate::drafts::DRAFT_EVENT, ());
+    } else {
+      app
+        .clipboard()
+        .write_text(text)
+        .map_err(|_| "Could not copy the saved transcript. Try again.")?;
+      db.conn()
+        .execute(
+          "UPDATE sessions SET delivery_status='copied', delivery_reason=NULL WHERE id=?1 AND delivery_status='failed'",
+          [&id],
+        )
+        .map_err(db_err)?;
+    }
+    Ok(())
+  } else if incomplete && row.audio_state.as_deref() == Some("encoded") {
     retranscribe(&app, &id, None, true).await
   } else if incomplete {
     Err("The complete recording is not available. Saved text may be incomplete and can still be copied.".into())
@@ -378,7 +395,13 @@ pub async fn history_retry_refinement(
 
 fn save_refinement_retry(db: &Db, id: &str, raw: &str, out: &ProcessOutput) -> Result<(), String> {
   if out.refine_status != "ok" {
-    return Err("AI refinement failed. The transcript was not changed.".into());
+    let reason = out
+      .refine_error
+      .as_deref()
+      .unwrap_or("the model did not return an eligible edit");
+    return Err(format!(
+      "AI refinement failed ({reason}). Your previous version is saved."
+    ));
   }
   let selected = db.selected_version(id).map_err(db_err)?;
   let attempt = db
@@ -425,15 +448,22 @@ pub async fn history_fix(
   Ok(())
 }
 
-fn export_path(dir: &std::path::Path, id: &str) -> PathBuf {
-  let short = &id[..id.len().min(8)];
-  let mut path = dir.join(format!("Dictation {short}.wav"));
-  let mut n = 2;
-  while path.exists() {
-    path = dir.join(format!("Dictation {short} ({n}).wav"));
-    n += 1;
+fn publish_export(dir: &std::path::Path, id: &str, mut temp: tempfile::NamedTempFile) -> std::io::Result<PathBuf> {
+  let short: String = id.chars().take(8).collect();
+  for n in 1.. {
+    let name = if n == 1 {
+      format!("Dictation {short}.wav")
+    } else {
+      format!("Dictation {short} ({n}).wav")
+    };
+    let path = dir.join(name);
+    match temp.persist_noclobber(&path) {
+      Ok(_) => return Ok(path),
+      Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => temp = e.file,
+      Err(e) => return Err(e.error),
+    }
   }
-  path
+  unreachable!()
 }
 
 /// Decodes the recording to a 16 kHz WAV in the Downloads folder. Returns the file path.
@@ -448,15 +478,15 @@ pub async fn history_export_wav(app: AppHandle, id: String) -> Result<String, St
     .path()
     .download_dir()
     .map_err(|_| "The Downloads folder was not found.".to_string())?;
-  let out = export_path(&downloads, &id);
-  let target = out.clone();
-  tauri::async_runtime::spawn_blocking(move || {
-    let pcm = decode_ogg_opus(&archive)?;
-    write_wav(&pcm, &target)
+  let export_id = id.clone();
+  let out = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+    let pcm = decode_ogg_opus(&archive).map_err(|_| "Could not decode the recording.")?;
+    let temp = tempfile::NamedTempFile::new_in(&downloads).map_err(|_| "Could not create the export file.")?;
+    write_wav(&pcm, temp.path()).map_err(|_| "Could not write the WAV file.")?;
+    publish_export(&downloads, &export_id, temp).map_err(|_| "Could not save the WAV file.".into())
   })
   .await
-  .map_err(|_| "Export failed.".to_string())?
-  .map_err(|_| "Export failed.".to_string())?;
+  .map_err(|_| "Export failed.")??;
   tracing::info!(session = %id, "recording exported as WAV");
   Ok(out.to_string_lossy().into_owned())
 }
@@ -528,6 +558,12 @@ pub async fn insights(db: State<'_, Db>, tz_offset_minutes: i64) -> Result<crate
     fixes,
     snippets,
   ))
+}
+
+#[tauri::command]
+pub async fn home_stats(db: State<'_, Db>, tz_offset_minutes: i64) -> Result<crate::db::insights::HomeStats, String> {
+  db.home_stats(now_ms(), tz_offset_minutes.clamp(-840, 840))
+    .map_err(db_err)
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -618,6 +654,7 @@ mod tests {
       refine_provider: None,
       refine_model: None,
       refine_status: "ok",
+      refine_error: None,
       corrections: vec![],
       snippets: vec![],
     };
@@ -687,14 +724,38 @@ mod tests {
   }
 
   #[test]
+  fn concurrent_exports_keep_six_complete_wav_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let barrier = std::sync::Barrier::new(6);
+    std::thread::scope(|scope| {
+      for sample in 1..=6 {
+        let ready = &barrier;
+        scope.spawn(move || {
+          let temp = tempfile::NamedTempFile::new_in(path).unwrap();
+          write_wav(&[sample; 1600], temp.path()).unwrap();
+          ready.wait();
+          let saved = publish_export(path, "0123456789abcdef", temp).unwrap();
+          let mut wav = hound::WavReader::open(saved).unwrap();
+          assert_eq!(wav.spec().sample_rate, 16000);
+          assert_eq!(wav.duration(), 1600);
+          assert!(wav.samples::<i16>().all(|v| v.unwrap() == sample));
+        });
+      }
+    });
+    assert_eq!(path.read_dir().unwrap().count(), 6);
+  }
+
+  #[test]
   fn export_names_do_not_overwrite() {
     let d = std::env::temp_dir().join(format!("dh-export-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&d).unwrap();
     let id = "0123456789abcdef";
-    let first = export_path(&d, id);
+    let save = || publish_export(&d, id, tempfile::NamedTempFile::new_in(&d).unwrap()).unwrap();
+    let first = save();
     assert!(first.ends_with("Dictation 01234567.wav"));
     std::fs::write(&first, b"x").unwrap();
-    assert!(export_path(&d, id).ends_with("Dictation 01234567 (2).wav"));
+    assert!(save().ends_with("Dictation 01234567 (2).wav"));
     let _ = std::fs::remove_dir_all(d);
   }
 }

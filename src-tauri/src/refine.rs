@@ -10,6 +10,7 @@ mod fidelity;
 #[derive(Debug, PartialEq)]
 pub enum RefineError {
   MissingKey,
+  ContextLimit,
   Http(u16),
   Network,
   Malformed,
@@ -25,6 +26,7 @@ pub enum RefineError {
 impl std::fmt::Display for RefineError {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
+      RefineError::ContextLimit => write!(f, "the transcript exceeds the local model's context window"),
       RefineError::MissingKey => write!(f, "missing API key"),
       RefineError::Http(code) => write!(f, "HTTP {code}"),
       RefineError::Network => write!(f, "network error or timeout"),
@@ -199,6 +201,15 @@ async fn post_json(url: String, body: serde_json::Value, timeout: Duration) -> R
   let status = resp.status();
   let text = resp.text().await.map_err(|_| RefineError::Network)?;
   if !status.is_success() {
+    if matches!(status.as_u16(), 400 | 413 | 422) {
+      let message = text.to_ascii_lowercase();
+      if ["context length", "context window", "context size", "n_ctx"]
+        .iter()
+        .any(|hint| message.contains(hint))
+      {
+        return Err(RefineError::ContextLimit);
+      }
+    }
     return Err(RefineError::Http(status.as_u16()));
   }
   Ok(text)
@@ -221,10 +232,11 @@ async fn local_chat(
   thinking: bool,
 ) -> Result<String, RefineError> {
   use crate::local_llm::LocalApp;
+  let messages = prompt::local_messages(req.text, req.vocabulary, req.context, req.code);
   match app {
     LocalApp::Ollama => {
       let mut body = serde_json::json!({
-        "model": model, "messages": messages(req), "stream": false, "keep_alive": "10m"
+        "model": model, "messages": messages, "stream": false, "keep_alive": "10m"
       });
       if thinking {
         body["think"] = serde_json::json!(false);
@@ -232,7 +244,7 @@ async fn local_chat(
       extract_ollama_chat_text(&post_json(format!("{base}/api/chat"), body, req.timeout).await?)
     }
     LocalApp::LmStudio => {
-      let mut body = serde_json::json!({ "model": model, "messages": messages(req), "stream": false });
+      let mut body = serde_json::json!({ "model": model, "messages": messages, "stream": false });
       if thinking {
         body["reasoning_effort"] = serde_json::json!("none");
       }
@@ -245,6 +257,8 @@ async fn local_chat(
 pub const LIVE_TIMEOUT: Duration = Duration::from_secs(8);
 /// An explicit retry from History has no paste waiting on it.
 pub const RETRY_TIMEOUT: Duration = Duration::from_secs(30);
+/// A manual local retry can load the model from disk before inference starts.
+pub const LOCAL_RETRY_TIMEOUT: Duration = Duration::from_secs(120);
 /// Local models may still be loading when dictation ends.
 pub const LOCAL_LIVE_TIMEOUT: Duration = Duration::from_secs(15);
 

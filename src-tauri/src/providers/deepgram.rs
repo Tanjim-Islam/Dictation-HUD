@@ -14,13 +14,15 @@ use super::{
 
 pub type KeySource = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
+pub const DEFAULT_MODEL: &str = "nova-3";
+
 pub fn descriptor() -> ProviderDescriptor {
   ProviderDescriptor {
     id: "deepgram".into(),
     name: "Deepgram".into(),
     models: vec![
       ModelInfo {
-        id: "nova-3".into(),
+        id: DEFAULT_MODEL.into(),
         name: "Nova-3".into(),
         languages: languages::DEEPGRAM_NOVA3.iter().map(|s| s.to_string()).collect(),
         keyterms: true,
@@ -32,7 +34,7 @@ pub fn descriptor() -> ProviderDescriptor {
         keyterms: false,
       },
     ],
-    default_model: "nova-3".into(),
+    default_model: DEFAULT_MODEL.into(),
     multi_key: false,
   }
 }
@@ -261,6 +263,41 @@ mod tests {
     assert!(u.contains("keyterm=City+Bank"));
     assert!(u.contains("keyterm=src-tauri"));
     assert!(!u.contains("token"), "credentials never go in the URL");
+  }
+
+  #[tokio::test]
+  async fn replay_streams_pcm_and_waits_for_final_metadata() {
+    use super::super::replay::{transcribe, Pace};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/v1/listen", listener.local_addr().unwrap());
+    let provider = Arc::new(Deepgram::with_base_url(Arc::new(|| Some("fixture".into())), url));
+    let server = tokio::spawn(async move {
+      let (socket, _) = listener.accept().await.unwrap();
+      let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+      let mut bytes = Vec::new();
+      while let Some(frame) = ws.next().await {
+        match frame.unwrap() {
+          Message::Binary(chunk) => bytes.extend_from_slice(&chunk),
+          Message::Text(text) if text.contains("CloseStream") => break,
+          _ => {}
+        }
+      }
+      assert_eq!(bytes, pcm_bytes(&[512; 3200]));
+      let result = r#"{"type":"Results","is_final":true,"channel":{"alternatives":[{"transcript":"local fixture"}]}}"#;
+      ws.send(Message::Text(result.into())).await.unwrap();
+      ws.send(Message::Text(r#"{"type":"Metadata"}"#.into())).await.unwrap();
+    });
+    let text = transcribe(
+      provider,
+      opts("nova-3", "en", &[]),
+      &[512; 3200],
+      Pace::default(),
+      Default::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(text, "local fixture");
+    server.await.unwrap();
   }
 
   #[test]

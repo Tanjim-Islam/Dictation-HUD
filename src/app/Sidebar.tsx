@@ -44,6 +44,9 @@ function NavButton({ item, active, onClick }: { item: NavItem; active: boolean; 
     <button
       type="button"
       onClick={onClick}
+      id={item.id === 'settings' ? 'open-settings' : undefined}
+      aria-label={item.label}
+      title={item.label}
       aria-current={active ? 'page' : undefined}
       className={cn(
         'relative flex h-9 w-full items-center gap-3 rounded-lg px-3 text-left text-[15px] font-[550] transition-colors duration-150',
@@ -52,7 +55,7 @@ function NavButton({ item, active, onClick }: { item: NavItem; active: boolean; 
     >
       {active && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-lg bg-surface-strong" transition={transition.layout} />}
       <Icon className="relative size-[18px] shrink-0" strokeWidth={2} />
-      <span className="relative truncate">{item.label}</span>
+      <span className="relative truncate max-md:sr-only">{item.label}</span>
     </button>
   );
 }
@@ -74,9 +77,9 @@ export function Sidebar({
       id="main-sidebar"
       aria-hidden={present ? undefined : true}
       ref={(node) => { if (node) node.inert = !present; }}
-      className="flex w-[218px] shrink-0 flex-col px-3 pb-3"
+      className="flex w-14 shrink-0 flex-col overflow-y-auto px-1 pb-2 md:w-[218px] md:px-3 md:pb-3"
     >
-      {!IS_MAC && <div className="flex h-11 items-center gap-2 px-2 pb-1"><AppBrand /></div>}
+      {!IS_MAC && <div className="flex h-11 items-center gap-2 px-2 pb-1 max-md:[&>span]:sr-only"><AppBrand /></div>}
       <nav className="mt-4 flex flex-col gap-1" aria-label="Main">
         {items.map((item) => (
           <NavButton key={item.id} item={item} active={active === item.id} onClick={() => onSelect(item.id)} />

@@ -116,11 +116,11 @@ function SnippetRow({ snippet, onEdit }: { snippet: Snippet; onEdit: (s: Snippet
   return (
     <div className="group flex min-h-[53px] items-center gap-3 px-4 py-3 transition-colors hover:bg-surface/70">
       <button type="button" onClick={() => onEdit(snippet)} className="flex min-w-0 flex-1 items-center gap-2 text-left text-[15px] outline-none focus-visible:underline">
-        <span className="shrink-0 text-ink">{snippet.trigger}</span>
+        <span className="min-w-0 max-w-[60%] truncate text-ink" title={snippet.trigger}>{snippet.trigger}</span>
         <ArrowRight className="size-3.5 shrink-0 text-ink-faint" />
         <span className="truncate text-ink-muted">{snippet.expansion.replace(/\n/g, ' ⏎ ')}</span>
       </button>
-      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
         <RowIconButton label={`Edit ${snippet.trigger}`} onClick={() => onEdit(snippet)}>
           <Pencil />
         </RowIconButton>

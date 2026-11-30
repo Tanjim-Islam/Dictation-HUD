@@ -66,7 +66,7 @@ Text is pasted only into the window you started in. If you switched apps or tabs
 <td valign="top">
 
 ### ⚡ Fast, accurate speech to text
-Choose Deepgram (Nova-3, 70+ languages including Bengali), ElevenLabs (Scribe v2 Realtime), an installed local model, or **Custom** for an OpenAI-compatible transcription service. ElevenLabs can pool several keys and switch keys mid-recording.
+Choose Deepgram (Nova-3, 70+ languages including Bengali), ElevenLabs (Scribe v2 Realtime), OpenRouter, an installed local model, or **Custom** for an OpenAI-compatible transcription service. OpenRouter lists models from its transcription catalog and sends the recording when you finish. ElevenLabs can pool several keys and switch keys mid-recording.
 
 </td>
 <td valign="top">
@@ -169,10 +169,10 @@ flowchart LR
 ## Install
 
 1. Download the latest installer from [**Releases**](https://github.com/Tanjim-Islam/Dictation-HUD/releases/latest).
-2. Open **Settings → Speech to text** and choose your speech service. For an OpenAI-compatible service, choose **Custom**, enter its API URL and model ID, and save. Add a bearer API key if your server requires one. **Settings → AI refinement → Custom** has its own URL, model, and key.
+2. Open **Settings → Speech to text** and choose your speech service. Each provider remembers its own model and language. All start in English. Deepgram starts with Nova-3, ElevenLabs with Scribe v2 Realtime, and OpenRouter with ElevenLabs Scribe v2. For Local or Custom, choose your own model. For **OpenRouter**, enter your OpenRouter API key. Speech and AI refinement share the key and have separate model selections. For an OpenAI-compatible service, choose **Custom**, enter its API URL and model ID, and save. Add a bearer API key if your server requires one. **Settings → AI refinement → Custom** has its own URL, model, and key.
 3. Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>H</kbd> in any app and start talking.
 
-On macOS 14.2 or later, open the universal DMG and drag **Dictation HUD** to **Applications**. The same app runs on Apple silicon and Intel. If Gatekeeper blocks the first launch, use **System Settings > Privacy & Security > Open Anyway** for the downloaded app. Allow Microphone for dictation, Accessibility for pasting into other apps, and system audio capture for echo cancellation or muting. Calls and apps using the microphone keep their audio. Closing the window leaves the app in the menu bar.
+On macOS 14.2 or later, open the universal DMG and drag **Dictation HUD** to **Applications**. The same app runs on Apple silicon and Intel. If Gatekeeper blocks the first launch, use **System Settings > Privacy & Security > Open Anyway** for the downloaded app. Allow Microphone for dictation and system audio capture for echo cancellation or muting. For pasting, allow Dictation HUD in **Privacy & Security > Device Control and Data Access** (called **Accessibility** on earlier macOS versions). An ad hoc signed update can require permission again. If dictation copies text and reports a permission issue after an update, select the updated Dictation HUD application in that pane. Calls and apps using the microphone keep their audio. Closing the window leaves the app in the menu bar.
 
 Windows uses its existing update service. The Mac app checks `appcast.xml` on the v2.3.0 release. The release workflow keeps that feed pointed at the newest stable Mac update, including when the newest GitHub release contains only Windows files. Sparkle authenticates the update ZIP with Ed25519. The app bundle uses ad hoc signing and has no Apple notarization.
 

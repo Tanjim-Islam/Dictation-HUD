@@ -38,3 +38,53 @@ pub(crate) fn messages(text: &str, vocabulary: &[String], context: Option<&str>,
     { "role": "user", "content": data.to_string() }
   ])
 }
+
+/// Small local models have limited context. Prioritize spellings found in the speech and
+/// spend a bounded amount on optional hints without shortening the user's transcript.
+pub(crate) fn local_messages(
+  text: &str,
+  vocabulary: &[String],
+  context: Option<&str>,
+  code: bool,
+) -> serde_json::Value {
+  let mut budget = 384.min(
+    3200usize
+      .saturating_sub(text.len())
+      .saturating_sub(context.map_or(0, str::len)),
+  );
+  let spoken = text.to_lowercase();
+  let mut hints = Vec::new();
+  for relevant in [true, false] {
+    for term in vocabulary {
+      let size = term.len() + 3;
+      if size <= budget && !term.trim().is_empty() && spoken.contains(&term.to_lowercase()) == relevant {
+        hints.push(term.clone());
+        budget -= size;
+      }
+    }
+  }
+  messages(text, &hints, context, code)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn local_hint_budget_keeps_relevant_terms_and_the_entire_dictation() {
+    let mut terms: Vec<_> = (0..100).map(|i| format!("Unrelated vocabulary entry {i}")).collect();
+    terms.push("Chattogram".into());
+    for text in ["deliver to chattogram".to_string(), "long transcript ".repeat(260)] {
+      let request = local_messages(&text, &terms, None, false);
+      let data: serde_json::Value = serde_json::from_str(request[1]["content"].as_str().unwrap()).unwrap();
+      assert_eq!(data["transcript"], text);
+      if text.len() < 100 {
+        let hints = data["preferred_spellings"].as_array().unwrap();
+        assert_eq!(hints[0], "Chattogram");
+        assert!(hints.len() < 20);
+      } else {
+        assert!(data["preferred_spellings"].is_null());
+      }
+    }
+  }
+}

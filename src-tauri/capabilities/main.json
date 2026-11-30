@@ -77,6 +77,7 @@
     "allow-history-delete",
     "allow-history-storage",
     "allow-insights",
+    "allow-home-stats",
     "allow-dictionary-list",
     "allow-dictionary-add",
     "allow-dictionary-update",

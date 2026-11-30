@@ -72,6 +72,7 @@ const FAILURES: Record<string, string> = {
   missing_key: 'no API key',
   rate_limited: 'rate limited',
   microphone: 'microphone unavailable',
+  microphone_permission: 'allow microphone access in Privacy & Security, then try again',
   timeout: 'provider timed out',
   app_closed: 'app closed before it finished',
   recovered_audio: 'recovered after a crash',
@@ -103,6 +104,7 @@ export function emptyLine(item: HistoryItem) {
 }
 
 const COPY_REASONS: Record<string, string> = {
+  accessibility_permission: 'Copied. Allow Dictation HUD to control this Mac in Privacy & Security.',
   auto_paste_off: 'Copied (auto paste is off)',
   no_target: 'Copied: no text field was active',
   target_closed: 'Copied: the window was closed',

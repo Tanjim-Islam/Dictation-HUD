@@ -73,8 +73,6 @@ impl CatalogModel {
   }
 }
 
-pub const DEFAULT_MODEL: &str = "parakeet-v3";
-
 const PARAKEET_V3_LANGS: &[&str] = &[
   "multi", "bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt", "nl", "pl",
   "pt", "ro", "ru", "sk", "sl", "sv", "uk",
@@ -966,7 +964,7 @@ mod tests {
         }
       }
     }
-    assert!(get(DEFAULT_MODEL).is_some());
+    assert!(get("parakeet-v3").is_some());
   }
 
   #[test]

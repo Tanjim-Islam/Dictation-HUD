@@ -12,6 +12,7 @@ pub mod elevenlabs_pool;
 pub mod languages;
 pub mod local;
 pub mod mock;
+pub mod openrouter;
 pub mod replay;
 
 use std::collections::BTreeMap;
@@ -147,7 +148,17 @@ impl ProviderDescriptor {
     let m = self
       .model(model)
       .or_else(|| self.model(&self.default_model))
-      .expect("default model exists");
+      .ok_or_else(|| {
+        let message = if self.models.is_empty() {
+          format!(
+            "No speech models available for {}. Open Speech to text settings.",
+            self.name
+          )
+        } else {
+          format!("Choose a {} speech model in Speech to text settings.", self.name)
+        };
+        ProviderError::Protocol(message)
+      })?;
     let supported: Vec<&str> = m.languages.iter().map(String::as_str).collect();
     let lang = languages::closest(&supported, language)
       .ok_or_else(|| ProviderError::Unsupported(format!("language {language} on {}", m.id)))?;
@@ -166,6 +177,13 @@ pub trait SttAdapter: Send + Sync + 'static {
   /// Time to drain buffered audio after capture or replay finishes.
   fn finalize_timeout(&self, _audio_duration: Duration, default: Duration) -> Duration {
     default
+  }
+  /// Settings field for a provider whose available models come from a remote catalog.
+  fn remote_model_setting(&self) -> Option<&'static str> {
+    None
+  }
+  fn resolve(&self, model: &str, language: &str, keyterms: Vec<String>) -> Result<SttOptions, ProviderError> {
+    self.descriptor().resolve(model, language, keyterms)
   }
   /// Suppresses background provider work before capture starts. Dropped with the engine.
   fn activity_guard(&self) -> Option<Box<dyn Send + Sync>> {

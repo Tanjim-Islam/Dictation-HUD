@@ -2,7 +2,7 @@ fn main() {
   #[cfg(target_os = "macos")]
   {
     let mut build = cc::Build::new();
-    for file in ["Target", "Sparkle", "Audio"] {
+    for file in ["Target", "Sparkle", "Audio", "Pasteboard"] {
       let path = format!("macos/{file}.m");
       println!("cargo:rerun-if-changed={path}");
       build.file(path);
@@ -12,7 +12,7 @@ fn main() {
       .flag("-mmacosx-version-min=14.2")
       .flag("-Ftarget/sparkle")
       .compile("dictation_mac");
-    for framework in ["AppKit", "ApplicationServices", "CoreAudio"] {
+    for framework in ["AppKit", "ApplicationServices", "AVFoundation", "CoreAudio"] {
       println!("cargo:rustc-link-lib=framework={framework}");
     }
   }
@@ -79,6 +79,7 @@ fn main() {
     "history_delete",
     "history_storage",
     "insights",
+    "home_stats",
     "dictionary_list",
     "dictionary_add",
     "dictionary_update",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { ClipboardPaste, Eraser, Mic, Pause, Plus, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, errorMessage, onDraftChange, type Draft } from '@/lib/api';
@@ -20,10 +20,15 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
+import { DraftEditorContext } from './draft-editor';
+
 export function DraftCard() {
+  const state = useContext(DraftEditorContext);
+  if (!state) throw new Error('DraftCard needs DraftEditorProvider');
+  const [edit, setEdit] = state;
   const [drafts, setDrafts] = useState<Draft[]>([]);
-  const [selected, setSelected] = useState('');
-  const [editorOpen, setEditorOpen] = useState<boolean | null>(null);
+  const [selected, setSelected] = useState(edit?.id ?? '');
+  const [editorOpen, setEditorOpen] = useState<boolean | null>(edit ? true : null);
   const [confirm, setConfirm] = useState<{ action: 'clear' | 'delete'; draft: Draft } | null>(null);
   const editorId = useId();
   const openButton = useRef<HTMLButtonElement>(null);
@@ -37,7 +42,6 @@ export function DraftCard() {
     phase: 'idle',
     error: null,
   });
-  const [edit, setEdit] = useState<{ id: string; text: string; revision: number } | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const reload = useCallback(async () => {

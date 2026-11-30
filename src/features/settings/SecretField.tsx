@@ -9,6 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { api, errorMessage, type KeySource } from '@/lib/api';
 
 export function KeySourceBadge({ source }: { source: KeySource }) {
+  if (source === 'pending') return <Badge>Checking Keychain…</Badge>;
   if (source === 'saved')
     return (
       <Badge tone="success">
@@ -80,8 +81,8 @@ export function SecretField({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <div className="relative min-w-0 flex-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 basis-full sm:flex-1">
           <KeyRound className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" strokeWidth={1.75} />
           <Input
             type="password"
@@ -98,7 +99,7 @@ export function SecretField({
         <Button variant="primary" disabled={!value.trim() || busy !== null} onClick={save}>
           {busy === 'save' ? <Spinner className="text-panel" /> : 'Save'}
         </Button>
-        <Button variant="secondary" disabled={source === 'none' || busy !== null} onClick={test}>
+        <Button variant="secondary" disabled={source === 'none' || source === 'pending' || busy !== null} onClick={test}>
           {busy === 'test' ? <Spinner /> : <RefreshCw strokeWidth={1.75} />}
           Test
         </Button>

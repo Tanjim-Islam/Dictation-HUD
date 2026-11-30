@@ -285,6 +285,46 @@ fn recovering_an_interrupted_draft_chunk_appends_without_replacing_earlier_parts
 }
 
 #[test]
+fn full_draft_recovery_preserves_the_failure_until_the_text_fits() {
+  let db = Db::open_in_memory().unwrap();
+  let draft = db.create_draft().unwrap();
+  let full = db.edit_draft(&draft.id, draft.revision, &"x".repeat(200_000)).unwrap();
+  start(&db, "full");
+  processed(&db, "full", "hello", "Hello.", "Hello.");
+  assert!(db.append_draft_session("full").is_err());
+  db.finalize(
+    "full",
+    &Outcome {
+      status: "completed",
+      failure: None,
+      delivery: Some("failed"),
+      delivery_reason: None,
+      duration_ms: Some(1000),
+    },
+  )
+  .unwrap();
+  assert!(db
+    .recover_draft_delivery("full", "Hello.")
+    .unwrap_err()
+    .contains("Shorten"));
+  assert_eq!(
+    db.session("full").unwrap().unwrap().delivery_status.as_deref(),
+    Some("failed")
+  );
+  db.edit_draft(&draft.id, full.revision, "First").unwrap();
+  for _ in 0..2 {
+    assert!(db.recover_draft_delivery("full", "Hello.").unwrap());
+  }
+  let saved = db.draft(&draft.id).unwrap();
+  assert_eq!(saved.text, "First\n\nHello.");
+  assert_eq!(saved.recordings, 1);
+  assert_eq!(
+    db.session("full").unwrap().unwrap().delivery_status.as_deref(),
+    Some("draft")
+  );
+}
+
+#[test]
 fn deleting_history_does_not_delete_the_composed_draft() {
   let db = Db::open_in_memory().unwrap();
   let d = db.create_draft().unwrap();

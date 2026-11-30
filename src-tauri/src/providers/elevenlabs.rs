@@ -26,12 +26,14 @@ const MAX_KEYTERM_CHARS: usize = 20;
 /// How long one session keeps failing over to further pooled keys after the first key fails.
 const FAILOVER_BUDGET: Duration = Duration::from_millis(super::RECOVERY_BUDGET_MS);
 
+pub const DEFAULT_MODEL: &str = "scribe_v2_realtime";
+
 pub fn descriptor() -> ProviderDescriptor {
   ProviderDescriptor {
     id: "elevenlabs".into(),
     name: "ElevenLabs".into(),
     models: vec![ModelInfo {
-      id: "scribe_v2_realtime".into(),
+      id: DEFAULT_MODEL.into(),
       name: "Scribe v2 Realtime".into(),
       languages: languages::ELEVENLABS_SCRIBE_V2
         .iter()
@@ -39,7 +41,7 @@ pub fn descriptor() -> ProviderDescriptor {
         .collect(),
       keyterms: true,
     }],
-    default_model: "scribe_v2_realtime".into(),
+    default_model: DEFAULT_MODEL.into(),
     multi_key: true,
   }
 }

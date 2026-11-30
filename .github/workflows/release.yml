@@ -1,12 +1,15 @@
 name: Release
 
 on:
+  # Build a signed Mac artifact for an existing shared release.
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
 
 jobs:
   windows:
+    if: github.event_name == 'push'
     permissions:
       contents: write
     runs-on: windows-latest
@@ -49,6 +52,17 @@ jobs:
       - name: Versions match the tag
         run: npm run check:versions
 
+      - name: Read release notes
+        id: notes
+        shell: pwsh
+        run: |
+          $body = Get-Content -LiteralPath "docs/releases/$env:GITHUB_REF_NAME.md" -Raw -Encoding utf8
+          if ([string]::IsNullOrWhiteSpace($body)) { throw "Release notes are empty" }
+          $delimiter = [guid]::NewGuid().ToString("N")
+          "body<<$delimiter" >> $env:GITHUB_OUTPUT
+          $body.TrimEnd() >> $env:GITHUB_OUTPUT
+          $delimiter >> $env:GITHUB_OUTPUT
+
       - name: Build and release
         uses: tauri-apps/tauri-action@v0
         env:
@@ -59,7 +73,7 @@ jobs:
           tauriScript: npx tauri
           tagName: v__VERSION__
           releaseName: 'Dictation HUD v__VERSION__'
-          releaseBody: 'See the assets to download and install this version.'
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true

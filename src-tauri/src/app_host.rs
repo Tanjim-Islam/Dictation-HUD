@@ -164,6 +164,47 @@ impl Host for TauriHost {
   fn created(&self, id: SessionId, trigger: Trigger) {
     let s = settings::load(&self.app);
     let sid = id.to_string();
+    // Capture the destination before anything else can take focus.
+    #[cfg(target_os = "macos")]
+    if s.auto_paste || s.context_awareness {
+      target::request_access();
+    }
+    let target = target::capture();
+    // Bind delivery to the original control before accepting any later session action.
+    // Context is optional and may be read after capture starts. Revalidate its source.
+    if let Some(t) = target.as_ref().filter(|t| t.kind == target::TargetKind::App) {
+      let focus = (target::foreground_relative_to(t) == target::Foreground::Target)
+        .then(|| target::start_focus(t))
+        .flatten();
+      tracing::debug!(session=%id, known=focus.as_ref().is_some_and(|f| !f.runtime_id.is_empty()), "start field captured");
+      self.extras.lock().unwrap().insert(
+        id,
+        Extras {
+          focus: focus.clone(),
+          context: None,
+        },
+      );
+      if let Some(original) = focus {
+        let extras = self.extras.clone();
+        let hwnd = t.hwnd;
+        let want_context = s.context_awareness && !original.secure;
+        std::thread::spawn(move || {
+          let tab = target::selected_tab(hwnd);
+          let context = if want_context && target::cursor_field_matches(&original.runtime_id) {
+            target::context_before_caret(hwnd, &original, CONTEXT_CHARS)
+              .filter(|_| target::cursor_field_matches(&original.runtime_id))
+          } else {
+            None
+          };
+          if let Some(entry) = extras.lock().unwrap().get_mut(&id) {
+            if let Some(focus) = &mut entry.focus {
+              focus.tab = tab;
+            }
+            entry.context = context;
+          }
+        });
+      }
+    }
     let db = self.db();
     db_warn(
       "create_session",
@@ -180,46 +221,12 @@ impl Host for TauriHost {
       "start_attempt",
       db.start_attempt(&sid, "live", &s.stt_provider, s.stt_model(), &s.language),
     );
-    // Capture the destination before anything else can take focus.
-    #[cfg(target_os = "macos")]
-    if s.auto_paste || s.context_awareness {
-      target::request_access();
-    }
-    let target = target::capture();
     match &target {
       Some(t) => {
         tracing::info!(session = %id, process = %t.process, kind = ?t.kind, elevated = t.elevated_mismatch, "target captured");
         db_warn("set_target", db.set_target(&sid, &t.app_label(), &t.title, &t.process));
       }
       None => tracing::info!(session = %id, "no target window"),
-    }
-    // Focused control, secure-field flag, selected tab, and (if enabled) context, read off
-    // the actor so a slow app never delays the microphone.
-    if let Some(t) = target.clone().filter(|t| t.kind == target::TargetKind::App) {
-      let extras = self.extras.clone();
-      let want_context = s.context_awareness;
-      std::thread::spawn(move || {
-        if target::foreground_relative_to(&t) != target::Foreground::Target {
-          return;
-        }
-        let focus = target::focus_snapshot(t.hwnd);
-        let secure = focus.as_ref().is_some_and(|f| f.secure);
-        let context = if want_context && !secure {
-          focus
-            .as_ref()
-            .and_then(|f| target::context_before_caret(t.hwnd, f, CONTEXT_CHARS))
-        } else {
-          None
-        };
-        tracing::debug!(
-          session = %id,
-          secure,
-          tab = focus.as_ref().is_some_and(|f| f.tab.is_some()),
-          context = %context.as_deref().map(text_shape).unwrap_or_default(),
-          "focus captured"
-        );
-        extras.lock().unwrap().insert(id, Extras { focus, context });
-      });
     }
     self.targets.lock().unwrap().insert(id, target);
     let _ = self.app.emit(HISTORY_EVENT, ());
@@ -406,9 +413,18 @@ impl Host for TauriHost {
     let reasons_app = self.app.clone();
     tauri::async_runtime::spawn(async move {
       let tab = focus.as_ref().and_then(|f| f.tab.clone());
+      let field = focus.as_ref().map(|f| f.runtime_id.clone()).unwrap_or_default();
       let pasted_text = text.clone();
       let result = tauri::async_runtime::spawn_blocking(move || {
-        delivery::deliver_with_options(&reasons_app, &text, target.as_ref(), tab, auto_paste, s.smart_paste)
+        delivery::deliver_with_options(
+          &reasons_app,
+          &text,
+          target.as_ref(),
+          tab,
+          Some(&field),
+          auto_paste,
+          s.smart_paste,
+        )
       })
       .await
       .unwrap_or(Delivered::Failed);
@@ -569,6 +585,7 @@ pub struct ProcessOutput {
   pub refine_model: Option<String>,
   /// ok | failed | off
   pub refine_status: &'static str,
+  pub refine_error: Option<String>,
   /// Dictionary corrections and snippets used (row ids, one per use).
   pub corrections: Vec<i64>,
   pub snippets: Vec<i64>,
@@ -615,6 +632,7 @@ pub async fn process_text_with(
     refine_provider: None,
     refine_model: None,
     refine_status: "off",
+    refine_error: None,
     corrections: prepared.corrections.clone(),
     snippets: prepared.snippets.clone(),
   };
@@ -638,18 +656,18 @@ pub async fn process_text_with(
     vocabulary: &lex.vocabulary,
     context,
     code: target.is_code(),
-    timeout: if force_refine {
-      refine::RETRY_TIMEOUT
-    } else if p.local.is_some() {
-      refine::LOCAL_LIVE_TIMEOUT
-    } else {
-      refine::LIVE_TIMEOUT
+    timeout: match (force_refine, p.local.is_some()) {
+      (true, true) => refine::LOCAL_RETRY_TIMEOUT,
+      (true, false) => refine::RETRY_TIMEOUT,
+      (false, true) => refine::LOCAL_LIVE_TIMEOUT,
+      (false, false) => refine::LIVE_TIMEOUT,
     },
   };
   let result = match key {
     Ok(key) => refine::refine(p, key, &model, &req, Some(&s.custom_refinement)).await,
     Err(_) => Err(refine::RefineError::NotConfigured),
   };
+  let refine_error = result.as_ref().err().map(ToString::to_string);
   let (final_text, refine_status) = refine::finish(result, &prepared.expansions, &formatted);
   Some(ProcessOutput {
     formatted,
@@ -657,6 +675,7 @@ pub async fn process_text_with(
     refine_provider: Some(p.id.to_string()),
     refine_model: Some(model),
     refine_status,
+    refine_error,
     corrections: prepared.corrections.clone(),
     snippets: prepared.snippets.clone(),
   })

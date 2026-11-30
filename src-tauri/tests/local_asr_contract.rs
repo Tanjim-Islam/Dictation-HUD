@@ -99,7 +99,8 @@ async fn missing_model_and_low_memory_fail_fast() {
 fn descriptor_lists_the_catalog_without_keyterms() {
   let d = adapter(Fake::Normal, true, true).descriptor();
   assert_eq!(d.id, "local");
-  assert_eq!(d.default_model, "parakeet-v3");
+  assert!(d.default_model.is_empty());
+  assert!(d.resolve("", "en", vec![]).is_err());
   assert!(d.models.iter().all(|m| !m.keyterms));
   assert!(d.resolve("parakeet-v2", "bn", vec![]).is_err());
 }

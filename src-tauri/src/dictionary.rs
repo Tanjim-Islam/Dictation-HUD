@@ -96,17 +96,10 @@ pub async fn dictionary_accept(app: AppHandle, db: State<'_, Db>, id: i64) -> Re
 /// Adds many entries from text, one per line. Invalid lines and duplicates are skipped.
 #[tauri::command]
 pub async fn dictionary_import(app: AppHandle, db: State<'_, Db>, text: String) -> Result<ImportResult, String> {
-  let mut r = ImportResult::default();
-  for line in text.lines().take(2_000) {
-    let Some((phrase, heard)) = parse_import_line(line) else {
-      continue;
-    };
-    match db.add_term(&phrase, heard.as_deref(), "import", "active") {
-      Ok(_) => r.added += 1,
-      Err(LexError::Db(e)) => return Err(db_err(e)),
-      Err(_) => r.skipped += 1,
-    }
-  }
+  let (added, skipped) = db
+    .import_terms(text.lines().filter_map(parse_import_line))
+    .map_err(db_err)?;
+  let r = ImportResult { added, skipped };
   tracing::info!(added = r.added, skipped = r.skipped, "dictionary import");
   changed(&app);
   Ok(r)
@@ -146,6 +139,23 @@ pub async fn snippets_delete(app: AppHandle, db: State<'_, Db>, id: i64) -> Resu
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn import_keeps_terms_after_blank_lines_and_across_batches() {
+    let db = Db::open_in_memory().unwrap();
+    for batch in 0..4 {
+      let mut input = "\n".repeat(2000);
+      for i in 0..500 {
+        input.push_str(&format!("Term {}\n", batch * 500 + i));
+      }
+      input.push_str("# comment\nTerm 0\n->\n");
+      assert_eq!(
+        db.import_terms(input.lines().filter_map(parse_import_line)).unwrap(),
+        (500, 2)
+      );
+    }
+    assert_eq!(db.terms().unwrap().len(), 2000);
+  }
 
   #[test]
   fn import_lines() {

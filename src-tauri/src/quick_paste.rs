@@ -27,7 +27,7 @@ pub async fn paste_text(app: AppHandle, text: String) -> Result<PasteResult, Str
   let a = app.clone();
   let result = tauri::async_runtime::spawn_blocking(move || {
     let tab = target.as_ref().and_then(|t| target::selected_tab(t.hwnd));
-    delivery::deliver_with_options(&a, &text, target.as_ref(), tab, true, smart)
+    delivery::deliver_with_options(&a, &text, target.as_ref(), tab, None, true, smart)
   })
   .await
   .map_err(|_| "Could not paste the text.")?;

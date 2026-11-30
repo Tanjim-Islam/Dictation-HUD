@@ -18,6 +18,7 @@ extern "C" {
   fn dh_modifiers() -> bool;
   fn dh_paste(token: isize, field: isize) -> bool;
   fn dh_request_access();
+  fn dh_has_access() -> bool;
 }
 fn decode<T: serde::de::DeserializeOwned>(raw: *mut c_char) -> Option<T> {
   if raw.is_null() {
@@ -34,6 +35,9 @@ pub fn start_foreground_tracker() {
 }
 pub fn request_access() {
   unsafe { dh_request_access() }
+}
+pub fn has_access() -> bool {
+  unsafe { dh_has_access() }
 }
 pub fn capture() -> Option<Target> {
   decode(unsafe { dh_target() })
@@ -61,6 +65,18 @@ pub fn activate(t: &Target) -> bool {
 pub fn window_center(hwnd: isize) -> Option<(i32, i32)> {
   let (mut x, mut y) = (0.0, 0.0);
   unsafe { dh_center(hwnd, &mut x, &mut y) }.then_some((x as i32, y as i32))
+}
+pub fn start_focus(target: &Target) -> Option<FocusSnapshot> {
+  if target.focus_hwnd == 0 {
+    return None;
+  }
+  let field = target.focus_hwnd as i32;
+  // Capture the control from the original AX window query, even if focus already moved.
+  Some(FocusSnapshot {
+    runtime_id: vec![field],
+    secure: !cursor_field_matches(&[field]),
+    tab: None,
+  })
 }
 pub fn focus_snapshot(hwnd: isize) -> Option<FocusSnapshot> {
   decode(unsafe { dh_focus(hwnd) })
