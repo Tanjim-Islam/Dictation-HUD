@@ -17,6 +17,7 @@ pub mod learning;
 pub mod local_asr;
 pub mod local_llm;
 pub mod logging;
+pub mod meeting;
 #[cfg(windows)]
 mod paste_clipboard;
 pub mod prompt;
@@ -167,6 +168,13 @@ fn graceful_exit(app: &AppHandle) {
     if let Some(session) = app.try_state::<SessionHandle>() {
       session.shutdown(Duration::from_secs(5)).await;
     }
+    // A meeting still recording is closed properly; the next start finishes the note.
+    if app
+      .try_state::<meeting::service::Notetaker>()
+      .is_some_and(|n| n.live().is_some())
+    {
+      let _ = tokio::time::timeout(Duration::from_secs(8), meeting::service::stop(&app, None)).await;
+    }
     audio::mute::restore_now();
     tracing::info!("exiting");
     app.exit(0);
@@ -230,13 +238,23 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       app.manage(hotkey::Bindings::default());
       app.manage(commands::LocalPulls::default());
       app.manage(local_asr::commands::LocalDownloads::default());
+      app.manage(meeting::service::Notetaker::new(data_dir.join("meetings")));
+      // Notes a crash left recording or processing are finished from what is on disk.
+      meeting::service::recover(app.handle());
       history::start_retention(app.handle());
       target::start_foreground_tracker();
       let session = session::actor::spawn(Arc::new(app_host::TauriHost::new(app.handle().clone())));
       app.manage(session);
       // A WebView can invoke commands as soon as it loads, including while setup is running.
       // Both windows opt out of automatic creation so their first requests see all managed state.
-      for config in &app.config().app.windows {
+      // The Notetaker's windows are built on first use (see meeting::window).
+      for config in app
+        .config()
+        .app
+        .windows
+        .iter()
+        .filter(|w| !meeting::window::lazy(&w.label))
+      {
         tauri::WebviewWindowBuilder::from_config(app.handle(), config)?.build()?;
       }
       restore_window_size(app.handle());
@@ -256,6 +274,19 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
     })
     .on_window_event(|window, event| {
       // Closing the main window hides it; only tray Exit quits.
+      match (window.label(), event) {
+        // Closing the Notepad only hides it: a recording goes on and the pill takes over.
+        (meeting::window::NOTEPAD, WindowEvent::CloseRequested { api, .. }) => {
+          api.prevent_close();
+          meeting::window::hide_notepad(window.app_handle());
+        }
+        (meeting::window::PILL, WindowEvent::CloseRequested { api, .. }) => api.prevent_close(),
+        // Minimizing or restoring the Notepad swaps it with the pill.
+        (meeting::window::NOTEPAD, WindowEvent::Resized(_) | WindowEvent::Focused(_)) => {
+          meeting::window::sync_pill(window.app_handle());
+        }
+        _ => {}
+      }
       if let WindowEvent::CloseRequested { api, .. } = event {
         if window.label() == "main" {
           api.prevent_close();
@@ -313,6 +344,37 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       commands::elevenlabs_pool_refresh,
       commands::elevenlabs_pool_watch,
       commands::audio_devices,
+      meeting::commands::meetings_list,
+      meeting::commands::meeting_get,
+      meeting::commands::meeting_live,
+      meeting::commands::meeting_start,
+      meeting::commands::meeting_resume,
+      meeting::commands::meeting_stop,
+      meeting::commands::meeting_update,
+      meeting::commands::meeting_delete,
+      meeting::commands::meeting_rename_speaker,
+      meeting::commands::meeting_add_speaker,
+      meeting::commands::meeting_remove_speaker,
+      meeting::commands::meeting_segments_edit,
+      meeting::commands::meeting_segments_speaker,
+      meeting::commands::meeting_segments_delete,
+      meeting::commands::meeting_audio,
+      meeting::commands::meeting_summarize,
+      meeting::commands::meeting_retranscribe,
+      meeting::commands::meeting_ask,
+      meeting::commands::meeting_messages,
+      meeting::commands::meeting_chat_stop,
+      meeting::commands::meeting_chat_clear,
+      meeting::commands::meeting_copy,
+      meeting::commands::meeting_folders,
+      meeting::commands::meeting_folder_create,
+      meeting::commands::meeting_folder_rename,
+      meeting::commands::meeting_folder_delete,
+      meeting::commands::meeting_storage,
+      meeting::commands::notepad_open,
+      meeting::commands::notepad_target,
+      meeting::commands::notepad_close,
+      meeting::commands::notetaker_open_main,
       history::history_list,
       history::history_detail,
       history::history_choose_version,

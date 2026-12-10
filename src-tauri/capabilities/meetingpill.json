@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "meetingpill",
+  "description": "Recording pill: shows that a meeting records, stops it, or opens the Notepad.",
+  "local": true,
+  "windows": [
+    "meetingpill"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-meeting-live",
+    "allow-meeting-stop",
+    "allow-notepad-open"
+  ]
+}

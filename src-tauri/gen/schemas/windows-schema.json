@@ -501,6 +501,192 @@
           "markdownDescription": "Enables the local_stt_reset_folder command without any pre-configured scope."
         },
         {
+          "description": "Enables the meeting_add_speaker command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-add-speaker",
+          "markdownDescription": "Enables the meeting_add_speaker command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_ask command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-ask",
+          "markdownDescription": "Enables the meeting_ask command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_audio command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-audio",
+          "markdownDescription": "Enables the meeting_audio command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_chat_clear command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-chat-clear",
+          "markdownDescription": "Enables the meeting_chat_clear command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_chat_stop command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-chat-stop",
+          "markdownDescription": "Enables the meeting_chat_stop command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-copy",
+          "markdownDescription": "Enables the meeting_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-delete",
+          "markdownDescription": "Enables the meeting_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_folder_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-folder-create",
+          "markdownDescription": "Enables the meeting_folder_create command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_folder_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-folder-delete",
+          "markdownDescription": "Enables the meeting_folder_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_folder_rename command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-folder-rename",
+          "markdownDescription": "Enables the meeting_folder_rename command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_folders command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-folders",
+          "markdownDescription": "Enables the meeting_folders command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-get",
+          "markdownDescription": "Enables the meeting_get command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_live command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-live",
+          "markdownDescription": "Enables the meeting_live command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_messages command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-messages",
+          "markdownDescription": "Enables the meeting_messages command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_remove_speaker command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-remove-speaker",
+          "markdownDescription": "Enables the meeting_remove_speaker command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_rename_speaker command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-rename-speaker",
+          "markdownDescription": "Enables the meeting_rename_speaker command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_resume command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-resume",
+          "markdownDescription": "Enables the meeting_resume command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_retranscribe command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-retranscribe",
+          "markdownDescription": "Enables the meeting_retranscribe command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_segments_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-segments-delete",
+          "markdownDescription": "Enables the meeting_segments_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_segments_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-segments-edit",
+          "markdownDescription": "Enables the meeting_segments_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_segments_speaker command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-segments-speaker",
+          "markdownDescription": "Enables the meeting_segments_speaker command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_start command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-start",
+          "markdownDescription": "Enables the meeting_start command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_stop command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-stop",
+          "markdownDescription": "Enables the meeting_stop command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_storage command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-storage",
+          "markdownDescription": "Enables the meeting_storage command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_summarize command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-summarize",
+          "markdownDescription": "Enables the meeting_summarize command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-update",
+          "markdownDescription": "Enables the meeting_update command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meetings_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meetings-list",
+          "markdownDescription": "Enables the meetings_list command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the notepad_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notepad-close",
+          "markdownDescription": "Enables the notepad_close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the notepad_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notepad-open",
+          "markdownDescription": "Enables the notepad_open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the notepad_target command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notepad-target",
+          "markdownDescription": "Enables the notepad_target command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the notetaker_open_main command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notetaker-open-main",
+          "markdownDescription": "Enables the notetaker_open_main command without any pre-configured scope."
+        },
+        {
           "description": "Enables the providers_overview command without any pre-configured scope.",
           "type": "string",
           "const": "allow-providers-overview",
@@ -913,6 +1099,192 @@
           "type": "string",
           "const": "deny-local-stt-reset-folder",
           "markdownDescription": "Denies the local_stt_reset_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_add_speaker command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-add-speaker",
+          "markdownDescription": "Denies the meeting_add_speaker command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_ask command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-ask",
+          "markdownDescription": "Denies the meeting_ask command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_audio command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-audio",
+          "markdownDescription": "Denies the meeting_audio command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_chat_clear command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-chat-clear",
+          "markdownDescription": "Denies the meeting_chat_clear command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_chat_stop command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-chat-stop",
+          "markdownDescription": "Denies the meeting_chat_stop command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-copy",
+          "markdownDescription": "Denies the meeting_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-delete",
+          "markdownDescription": "Denies the meeting_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_folder_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-folder-create",
+          "markdownDescription": "Denies the meeting_folder_create command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_folder_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-folder-delete",
+          "markdownDescription": "Denies the meeting_folder_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_folder_rename command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-folder-rename",
+          "markdownDescription": "Denies the meeting_folder_rename command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_folders command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-folders",
+          "markdownDescription": "Denies the meeting_folders command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-get",
+          "markdownDescription": "Denies the meeting_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_live command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-live",
+          "markdownDescription": "Denies the meeting_live command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_messages command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-messages",
+          "markdownDescription": "Denies the meeting_messages command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_remove_speaker command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-remove-speaker",
+          "markdownDescription": "Denies the meeting_remove_speaker command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_rename_speaker command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-rename-speaker",
+          "markdownDescription": "Denies the meeting_rename_speaker command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_resume command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-resume",
+          "markdownDescription": "Denies the meeting_resume command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_retranscribe command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-retranscribe",
+          "markdownDescription": "Denies the meeting_retranscribe command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_segments_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-segments-delete",
+          "markdownDescription": "Denies the meeting_segments_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_segments_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-segments-edit",
+          "markdownDescription": "Denies the meeting_segments_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_segments_speaker command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-segments-speaker",
+          "markdownDescription": "Denies the meeting_segments_speaker command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_start command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-start",
+          "markdownDescription": "Denies the meeting_start command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_stop command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-stop",
+          "markdownDescription": "Denies the meeting_stop command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_storage command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-storage",
+          "markdownDescription": "Denies the meeting_storage command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_summarize command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-summarize",
+          "markdownDescription": "Denies the meeting_summarize command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-update",
+          "markdownDescription": "Denies the meeting_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meetings_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meetings-list",
+          "markdownDescription": "Denies the meetings_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notepad_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notepad-close",
+          "markdownDescription": "Denies the notepad_close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notepad_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notepad-open",
+          "markdownDescription": "Denies the notepad_open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notepad_target command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notepad-target",
+          "markdownDescription": "Denies the notepad_target command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notetaker_open_main command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notetaker-open-main",
+          "markdownDescription": "Denies the notetaker_open_main command without any pre-configured scope."
         },
         {
           "description": "Denies the providers_overview command without any pre-configured scope.",

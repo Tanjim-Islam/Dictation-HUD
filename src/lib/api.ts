@@ -18,6 +18,8 @@ export type Settings = {
   custom_speech: CustomConnection;
   custom_refinement: CustomConnection;
   language: string;
+  /** Languages remembered for speech providers that are not the active one. */
+  other_stt_languages?: Record<string, string>;
   local_stt_model: string;
   local_model_paths: Record<string, string>;
   local_models_dir: string | null;
@@ -39,9 +41,21 @@ export type Settings = {
   context_awareness: boolean;
   correction_learning: 'off' | 'suggest' | 'auto';
   coding_awareness: boolean;
+  /** Empty follows the dictation speech provider. */
+  notetaker_stt_provider: string;
+  notetaker_stt_model: string;
+  notetaker_language: string;
+  /** Empty follows the AI refinement provider. */
+  notetaker_chat_provider: string;
+  notetaker_chat_model: string;
+  notetaker_live_transcript: boolean;
+  notetaker_second_pass: boolean;
+  notetaker_auto_summary: boolean;
+  notetaker_hide_from_capture: boolean;
+  notetaker_max_minutes: number;
 };
 
-export type SettingsPatch = Partial<Omit<Settings, 'version' | 'autostart' | 'input_device' | 'custom_speech' | 'custom_refinement'>> & {
+export type SettingsPatch = Partial<Omit<Settings, 'version' | 'autostart' | 'input_device' | 'custom_speech' | 'custom_refinement' | 'other_stt_languages'>> & {
   input_device?: string;
 };
 
@@ -294,6 +308,94 @@ export type ImportReport = {
   multi: boolean;
 };
 
+// Notetaker
+export type MeetingItem = {
+  id: string;
+  created_at: number;
+  updated_at: number;
+  title: string;
+  status: 'recording' | 'processing' | 'complete';
+  /** What the background job is doing: `saving`, `transcribing`, `summarizing`. */
+  stage: string | null;
+  progress: number | null;
+  failure: string | null;
+  summary_status: 'none' | 'pending' | 'ready' | 'failed' | 'skipped';
+  recorded_ms: number;
+  folder_id: string | null;
+  preview: string | null;
+  has_audio: boolean;
+  audio_deleted_at: number | null;
+  segments: number;
+};
+export type MeetingTake = {
+  idx: number;
+  started_at: number;
+  offset_ms: number;
+  duration_ms: number;
+  audio_state: 'staging' | 'encoded' | 'failed' | 'deleted';
+  audio_bytes: number;
+  refined: boolean;
+};
+export type MeetingSegment = {
+  id: number;
+  take: number;
+  channel: 'mic' | 'system';
+  /** Key into the note's speakers (`me`, `them`, `s1`, ...). */
+  speaker: string;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+  edited: boolean;
+};
+export type MeetingDetail = Omit<MeetingItem, 'preview' | 'segments' | 'has_audio'> & {
+  title_source: 'none' | 'auto' | 'user';
+  notes: string;
+  summary: string | null;
+  stt_provider: string;
+  stt_model: string;
+  language: string;
+  speakers: Record<string, string>;
+  takes: MeetingTake[];
+  segments: MeetingSegment[];
+  recording: boolean;
+  busy: boolean;
+  has_audio: boolean;
+  audio_bytes: number;
+};
+export type MeetingQuery = { search?: string; folder_id?: string; before?: number; before_id?: string; limit?: number };
+export type MeetingPatch = { title?: string; notes?: string; folder_id?: string | null };
+export type MeetingFolder = { id: string; name: string; created_at: number; notes: number };
+export type MeetingMessage = {
+  id: number;
+  meeting_id: string | null;
+  role: 'user' | 'assistant';
+  content: string;
+  status: 'ok' | 'streaming' | 'failed' | 'stopped';
+  model: string | null;
+  created_at: number;
+};
+export type MeetingLive = {
+  meeting_id: string;
+  take: number;
+  offset_ms: number;
+  started_at: number;
+  live_text: boolean;
+  notice: string | null;
+};
+export type MeetingLevel = {
+  meeting_id: string;
+  mic_db: number;
+  system_db: number;
+  mic_speaking: boolean;
+  system_speaking: boolean;
+  elapsed_ms: number;
+  pending: number;
+};
+/** Words still being worked out for one side of the call. `key` is where that utterance began. */
+export type MeetingInterim = { meeting_id: string; take: number; channel: 'mic' | 'system'; key: number; text: string };
+export type MeetingChatEvent = { thread: string; id: number; delta?: string; done?: MeetingMessage };
+export type MeetingCopyKind = 'markdown' | 'transcript' | 'summary' | 'notes' | 'message';
+
 export type TestResult = { ok: boolean; message: string };
 export type AudioDevice = { id: string; name: string; is_default: boolean };
 
@@ -391,6 +493,42 @@ export const api = {
     update: (id: number, input: SnippetInput) => invoke<Snippet>('snippets_update', { id, input }),
     remove: (id: number) => invoke<void>('snippets_delete', { id }),
   },
+  notetaker: {
+    list: (query: MeetingQuery = {}) => invoke<MeetingItem[]>('meetings_list', { query }),
+    get: (id: string) => invoke<MeetingDetail>('meeting_get', { id }),
+    live: () => invoke<MeetingLive | null>('meeting_live'),
+    start: () => invoke<string>('meeting_start'),
+    resume: (id: string) => invoke<string>('meeting_resume', { id }),
+    stop: () => invoke<string | null>('meeting_stop'),
+    update: (id: string, patch: MeetingPatch) => invoke<void>('meeting_update', { id, patch }),
+    remove: (id: string, audioOnly = false) => invoke<void>('meeting_delete', { id, audioOnly }),
+    renameSpeaker: (id: string, speaker: string, name: string) => invoke<void>('meeting_rename_speaker', { id, speaker, name }),
+    addSpeaker: (id: string, name: string) => invoke<string>('meeting_add_speaker', { id, name }),
+    removeSpeaker: (id: string, speaker: string) => invoke<void>('meeting_remove_speaker', { id, speaker }),
+    editLines: (ids: number[], text: string) => invoke<void>('meeting_segments_edit', { ids, text }),
+    setLinesSpeaker: (ids: number[], speaker: string) => invoke<void>('meeting_segments_speaker', { ids, speaker }),
+    deleteLines: (ids: number[]) => invoke<void>('meeting_segments_delete', { ids }),
+    /** 16 kHz mono 16-bit samples, both sides mixed. */
+    audio: (id: string, startMs: number, lenMs: number) => invoke<ArrayBuffer>('meeting_audio', { id, startMs, lenMs }),
+    summarize: (id: string) => invoke<void>('meeting_summarize', { id }),
+    retranscribe: (id: string) => invoke<void>('meeting_retranscribe', { id }),
+    ask: (meetingId: string | null, question: string) => invoke<MeetingMessage[]>('meeting_ask', { meetingId, question }),
+    messages: (meetingId: string | null) => invoke<MeetingMessage[]>('meeting_messages', { meetingId }),
+    stopChat: (meetingId: string | null) => invoke<boolean>('meeting_chat_stop', { meetingId }),
+    clearChat: (meetingId: string | null) => invoke<void>('meeting_chat_clear', { meetingId }),
+    copy: (id: string | null, kind: MeetingCopyKind, messageId?: number) => invoke<void>('meeting_copy', { id, kind, messageId }),
+    folders: () => invoke<MeetingFolder[]>('meeting_folders'),
+    createFolder: (name: string) => invoke<string>('meeting_folder_create', { name }),
+    renameFolder: (id: string, name: string) => invoke<void>('meeting_folder_rename', { id, name }),
+    deleteFolder: (id: string) => invoke<void>('meeting_folder_delete', { id }),
+    storage: () => invoke<{ audio_bytes: number }>('meeting_storage'),
+    openNotepad: (id: string | null, redock = false) => invoke<void>('notepad_open', { id, redock }),
+    notepadTarget: () => invoke<string | null>('notepad_target'),
+    closeNotepad: () => invoke<void>('notepad_close'),
+    openMain: (id: string | null, closeNotepad = false) => invoke<void>('notetaker_open_main', { id, closeNotepad }),
+    /** Opens Settings on the Notetaker section in the main window. */
+    openSettings: () => invoke<void>('notetaker_open_main', { id: null, settings: true }),
+  },
   audioDevices: () => invoke<AudioDevice[]>('audio_devices'),
   getHotkey: () => invoke<string>('get_hotkey'),
   setHotkey: (combo: string) => invoke<void>('set_hotkey', { combo }),
@@ -441,6 +579,30 @@ export function onLexiconChange(cb: () => void): Promise<UnlistenFn> {
   if (!('__TAURI_INTERNALS__' in window)) return Promise.resolve(() => {});
   return listen('lexicon://changed', () => cb());
 }
+
+/** Backend events; in a plain browser the mock backend dispatches them on `window`. */
+function on<T>(name: string, cb: (payload: T) => void): Promise<UnlistenFn> {
+  if (!('__TAURI_INTERNALS__' in window)) {
+    const handler = (e: Event) => cb((e as CustomEvent<T>).detail);
+    window.addEventListener(name, handler);
+    return Promise.resolve(() => window.removeEventListener(name, handler));
+  }
+  return listen<T>(name, (e) => cb(e.payload));
+}
+
+/** A note changed; `id` is null when the list itself changed (a note was added or removed). */
+export const onMeetingChange = (cb: (id: string | null) => void) => on<{ id: string | null }>('meeting://changed', (p) => cb(p?.id ?? null));
+export const onMeetingSegment = (cb: (e: { meeting_id: string; segment: MeetingSegment }) => void) => on('meeting://segment', cb);
+export const onMeetingInterim = (cb: (e: MeetingInterim) => void) => on('meeting://interim', cb);
+export const onMeetingLevel = (cb: (e: MeetingLevel) => void) => on('meeting://level', cb);
+export const onMeetingChat = (cb: (e: MeetingChatEvent) => void) => on('meeting://chat', cb);
+export const onMeetingNotice = (cb: (e: { meeting_id: string; message: string }) => void) => on('meeting://notice', cb);
+/** This window was asked to show a note (or the notes list when `id` is null). Events reach
+ * every window, so the payload names the one it is for. */
+export const onMeetingOpen = (cb: (id: string | null) => void) =>
+  on<{ id: string | null; window?: string }>('meeting://open', (p) => {
+    if ((p?.window ?? 'main') === (document.body.dataset.window ?? 'main')) cb(p?.id ?? null);
+  });
 
 export function errorMessage(e: unknown) {
   return e instanceof Error ? e.message : String(e);

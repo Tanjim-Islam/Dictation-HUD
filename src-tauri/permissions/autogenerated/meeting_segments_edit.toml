@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-meeting-segments-edit"
+description = "Enables the meeting_segments_edit command without any pre-configured scope."
+commands.allow = ["meeting_segments_edit"]
+
+[[permission]]
+identifier = "deny-meeting-segments-edit"
+description = "Denies the meeting_segments_edit command without any pre-configured scope."
+commands.deny = ["meeting_segments_edit"]

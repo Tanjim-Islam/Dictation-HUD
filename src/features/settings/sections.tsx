@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Check, ChevronsUpDown } from 'lucide-react';
 import { getVersion } from '@tauri-apps/api/app';
@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Popover, PopoverContent, PopoverTrigger, Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/misc';
-import { api, errorMessage, onHistoryChange, type AudioDevice, type ProvidersOverview, type StorageView } from '@/lib/api';
+import { api, errorMessage, onHistoryChange, type AudioDevice, type StorageView } from '@/lib/api';
 import { bytesLabel } from '@/features/history/format';
 import { languageLabel, sortLanguages } from '@/lib/languages';
 import { useSettings } from './settings-context';
@@ -18,6 +18,7 @@ import { ElevenLabsPool } from './ElevenLabsPool';
 import { CustomConnectionFields } from './CustomConnectionFields';
 import { UpdatesRow } from './UpdatesRow';
 import { LocalModelPicker } from './LocalModelPicker';
+import { useProviders } from './useProviders';
 import { LocalModelSelect, LocalModelsGroup, ModelsFolderRow } from './LocalSpeech';
 import { useLocalStt } from './useLocalStt';
 import { providerHint } from './local-llm';
@@ -25,31 +26,6 @@ import { THEME_OPTIONS } from '@/app/theme-options';
 import type { Theme } from '@/lib/api';
 
 const DEFAULT_DEVICE = '__default__';
-
-function useProviders(speechProvider?: string) {
-  const [overview, setOverview] = useState<ProvidersOverview | null>(null);
-  const [fetching, setFetching] = useState(false);
-  const request = useRef(0);
-  const reload = useCallback(async (force = false) => {
-    const id = ++request.current;
-    setFetching(true);
-    try {
-      const current = await api.providersOverview();
-      if (id !== request.current) return;
-      setOverview(current);
-      if (current.stt.find((provider) => provider.id === speechProvider)?.remote_model_setting) {
-        const fresh = await api.providersOverview(force);
-        if (id === request.current) setOverview(fresh);
-      }
-    } catch (e) {
-      if (id === request.current) toast.error('Could not load providers', { description: errorMessage(e) });
-    } finally {
-      if (id === request.current) setFetching(false);
-    }
-  }, [speechProvider]);
-  useEffect(() => { void reload(); }, [reload]);
-  return { overview, reload, fetching };
-}
 
 export function GeneralSection() {
   const { settings, update } = useSettings();
@@ -308,7 +284,7 @@ export function SpeechSection() {
   );
 }
 
-function ModelPicker({ provider, value, onChange }: { provider: string; value: string; onChange: (v: string) => void }) {
+export function ModelPicker({ provider, value, onChange }: { provider: string; value: string; onChange: (v: string) => void }) {
   const [open, setOpen] = useState(false);
   const [models, setModels] = useState<string[] | null>(null);
   const [query, setQuery] = useState('');

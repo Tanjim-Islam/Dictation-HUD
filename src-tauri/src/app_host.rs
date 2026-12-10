@@ -118,7 +118,12 @@ impl TauriHost {
         if s.sound_effects {
           cues::play(Cue::Open);
         }
-        if s.mute_audio {
+        // Never while a meeting records: muting other apps would silence the call itself.
+        let meeting = self
+          .app
+          .try_state::<crate::meeting::service::Notetaker>()
+          .is_some_and(|n| n.live().is_some());
+        if s.mute_audio && !meeting {
           mute::mute_others();
         }
       }

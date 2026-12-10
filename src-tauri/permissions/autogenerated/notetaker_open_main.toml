@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notetaker-open-main"
+description = "Enables the notetaker_open_main command without any pre-configured scope."
+commands.allow = ["notetaker_open_main"]
+
+[[permission]]
+identifier = "deny-notetaker-open-main"
+description = "Denies the notetaker_open_main command without any pre-configured scope."
+commands.deny = ["notetaker_open_main"]
