@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
 
-pub const SETTINGS_VERSION: u32 = 6;
+pub const SETTINGS_VERSION: u32 = 7;
 const DEFAULT_LANGUAGE: &str = "en";
 
 fn speech_provider(id: &str) -> &str {
@@ -16,9 +16,10 @@ fn speech_provider(id: &str) -> &str {
     _ => "deepgram",
   }
 }
-pub const DEFAULT_OPENROUTER_MODEL: &str = "dots-studio/dots-3-note-preview:free";
-/// Former default that OpenRouter no longer serves (HTTP 404).
-const DEAD_OPENROUTER_MODELS: &[&str] = &["openai/gpt-oss-20b:free"];
+/// A paid model on purpose: the two free defaults before it were both withdrawn by OpenRouter.
+pub const DEFAULT_OPENROUTER_MODEL: &str = "anthropic/claude-haiku-5.5";
+/// Former defaults that OpenRouter no longer serves (HTTP 404).
+const DEAD_OPENROUTER_MODELS: &[&str] = &["openai/gpt-oss-20b:free", "dots-studio/dots-3-note-preview:free"];
 
 /// Every field has a default so an older or partial stored object keeps the fields it has
 /// instead of resetting everything.
@@ -84,10 +85,34 @@ pub struct Settings {
   // Coding
   /// Casing commands, code symbols, and shell-friendly text in code editors and terminals.
   pub coding_awareness: bool,
+  // Notetaker
+  /// Speech provider for meetings. Empty follows dictation.
+  pub notetaker_stt_provider: String,
+  /// Speech model for meetings. Empty uses the model picked for that provider.
+  pub notetaker_stt_model: String,
+  /// Language for meetings. Empty uses the language picked for that provider.
+  pub notetaker_language: String,
+  /// Chat provider for titles, summaries and Ask. Empty follows AI refinement.
+  pub notetaker_chat_provider: String,
+  /// Chat model for meetings. Empty uses the model picked for that provider.
+  pub notetaker_chat_model: String,
+  /// Show text while the meeting is recorded.
+  pub notetaker_live_transcript: bool,
+  /// Transcribe the stored audio again after Stop for a cleaner transcript.
+  pub notetaker_second_pass: bool,
+  /// Write a summary and a title when a meeting ends.
+  pub notetaker_auto_summary: bool,
+  /// Keep the Notepad out of screen shares and screenshots.
+  pub notetaker_hide_from_capture: bool,
+  /// A recording stops by itself after this many minutes.
+  pub notetaker_max_minutes: u32,
   // Window
   /// Main window size in logical pixels, restored at startup. Not user-editable.
   pub window_size: Option<[u32; 2]>,
 }
+
+/// Recording lengths offered for the Notetaker.
+pub const NOTETAKER_MINUTES: std::ops::RangeInclusive<u32> = 5..=480;
 
 /// Longest finite retention offered.
 pub const MAX_RETENTION_DAYS: u32 = 3_650;
@@ -127,6 +152,16 @@ impl Default for Settings {
       context_awareness: false,
       correction_learning: "suggest".into(),
       coding_awareness: true,
+      notetaker_stt_provider: String::new(),
+      notetaker_stt_model: String::new(),
+      notetaker_language: String::new(),
+      notetaker_chat_provider: String::new(),
+      notetaker_chat_model: String::new(),
+      notetaker_live_transcript: true,
+      notetaker_second_pass: true,
+      notetaker_auto_summary: true,
+      notetaker_hide_from_capture: true,
+      notetaker_max_minutes: 180,
       window_size: None,
     }
   }
@@ -222,11 +257,38 @@ impl Settings {
     if crate::flowbar::Edge::parse(&self.flowbar_edge).is_none() {
       self.flowbar_edge = "bottom".into();
     }
+    if !self.notetaker_stt_provider.is_empty()
+      && speech_provider(&self.notetaker_stt_provider) != self.notetaker_stt_provider
+    {
+      self.notetaker_stt_provider.clear();
+    }
+    if !self.notetaker_chat_provider.is_empty() && crate::refine::provider(&self.notetaker_chat_provider).is_none() {
+      self.notetaker_chat_provider.clear();
+    }
+    // A model or language override belongs to the provider picked with it.
+    if self.notetaker_stt_provider.is_empty() {
+      self.notetaker_stt_model.clear();
+      self.notetaker_language.clear();
+    }
+    if self.notetaker_chat_provider.is_empty() {
+      self.notetaker_chat_model.clear();
+    }
+    for value in [
+      &mut self.notetaker_stt_model,
+      &mut self.notetaker_language,
+      &mut self.notetaker_chat_model,
+    ] {
+      *value = value.trim().to_string();
+    }
+    self.notetaker_max_minutes = self
+      .notetaker_max_minutes
+      .clamp(*NOTETAKER_MINUTES.start(), *NOTETAKER_MINUTES.end());
     self.version = SETTINGS_VERSION;
   }
 
-  pub fn stt_model(&self) -> &str {
-    match self.stt_provider.as_str() {
+  /// The model picked for a speech provider.
+  pub fn speech_model(&self, provider: &str) -> &str {
+    match provider {
       "elevenlabs" => &self.elevenlabs_model,
       "custom" => &self.custom_speech.model,
       "openrouter" => &self.openrouter_stt_model,
@@ -235,14 +297,68 @@ impl Settings {
     }
   }
 
-  /// Model id for the selected refinement provider.
-  pub fn refine_model(&self) -> &str {
-    match self.ai_provider.as_str() {
+  /// The language picked for a speech provider (each provider remembers its own).
+  pub fn speech_language(&self, provider: &str) -> &str {
+    if provider == self.stt_provider {
+      &self.language
+    } else {
+      self
+        .other_stt_languages
+        .get(provider)
+        .map(String::as_str)
+        .unwrap_or(DEFAULT_LANGUAGE)
+    }
+  }
+
+  pub fn stt_model(&self) -> &str {
+    self.speech_model(&self.stt_provider)
+  }
+
+  /// The model picked for a chat provider.
+  pub fn chat_model(&self, provider: &str) -> &str {
+    match provider {
       "ollama" => &self.ollama_model,
       "custom" => &self.custom_refinement.model,
       "lmstudio" => &self.lmstudio_model,
       _ => &self.openrouter_model,
     }
+  }
+
+  /// Model id for the selected refinement provider.
+  pub fn refine_model(&self) -> &str {
+    self.chat_model(&self.ai_provider)
+  }
+
+  /// Speech provider, model and language for meetings: `(provider, model, language)`.
+  pub fn notetaker_stt(&self) -> (&str, &str, &str) {
+    if self.notetaker_stt_provider.is_empty() {
+      return (&self.stt_provider, self.stt_model(), &self.language);
+    }
+    let provider = self.notetaker_stt_provider.as_str();
+    let model = match self.notetaker_stt_model.as_str() {
+      "" => self.speech_model(provider),
+      // A custom server has one model: the one saved with its URL.
+      _ if provider == "custom" => self.speech_model(provider),
+      model => model,
+    };
+    let language = match self.notetaker_language.as_str() {
+      "" => self.speech_language(provider),
+      language => language,
+    };
+    (provider, model, language)
+  }
+
+  /// Chat provider and model for meeting titles, summaries and Ask: `(provider, model)`.
+  pub fn notetaker_chat(&self) -> (&str, &str) {
+    if self.notetaker_chat_provider.is_empty() {
+      return (&self.ai_provider, self.refine_model());
+    }
+    let provider = self.notetaker_chat_provider.as_str();
+    let model = match self.notetaker_chat_model.as_str() {
+      "" => self.chat_model(provider),
+      model => model,
+    };
+    (provider, model)
   }
 }
 
@@ -282,6 +398,18 @@ pub struct SettingsPatch {
   pub context_awareness: Option<bool>,
   pub correction_learning: Option<String>,
   pub coding_awareness: Option<bool>,
+  /// Empty string follows dictation.
+  pub notetaker_stt_provider: Option<String>,
+  pub notetaker_stt_model: Option<String>,
+  pub notetaker_language: Option<String>,
+  /// Empty string follows AI refinement.
+  pub notetaker_chat_provider: Option<String>,
+  pub notetaker_chat_model: Option<String>,
+  pub notetaker_live_transcript: Option<bool>,
+  pub notetaker_second_pass: Option<bool>,
+  pub notetaker_auto_summary: Option<bool>,
+  pub notetaker_hide_from_capture: Option<bool>,
+  pub notetaker_max_minutes: Option<u32>,
 }
 
 impl SettingsPatch {
@@ -320,7 +448,17 @@ impl SettingsPatch {
       smart_formatting,
       context_awareness,
       correction_learning,
-      coding_awareness
+      coding_awareness,
+      notetaker_stt_provider,
+      notetaker_stt_model,
+      notetaker_language,
+      notetaker_chat_provider,
+      notetaker_chat_model,
+      notetaker_live_transcript,
+      notetaker_second_pass,
+      notetaker_auto_summary,
+      notetaker_hide_from_capture,
+      notetaker_max_minutes
     );
     f
   }
@@ -342,8 +480,31 @@ impl SettingsPatch {
       audio_retention_days,
       smart_formatting,
       context_awareness,
-      coding_awareness
+      coding_awareness,
+      notetaker_live_transcript,
+      notetaker_second_pass,
+      notetaker_auto_summary,
+      notetaker_hide_from_capture,
+      notetaker_max_minutes
     );
+    // Picking another provider for meetings drops the model and language picked for the old one,
+    // unless the same patch sets them.
+    if let Some(v) = self.notetaker_stt_provider {
+      let provider = v.to_lowercase();
+      if provider != s.notetaker_stt_provider {
+        s.notetaker_stt_model.clear();
+        s.notetaker_language.clear();
+      }
+      s.notetaker_stt_provider = provider;
+    }
+    if let Some(v) = self.notetaker_chat_provider {
+      let provider = v.to_lowercase();
+      if provider != s.notetaker_chat_provider {
+        s.notetaker_chat_model.clear();
+      }
+      s.notetaker_chat_provider = provider;
+    }
+    set!(notetaker_stt_model, notetaker_language, notetaker_chat_model);
     if let Some(v) = self.stt_provider {
       let provider = v.to_lowercase();
       let provider = speech_provider(&provider);
@@ -608,6 +769,28 @@ mod tests {
   }
 
   #[test]
+  fn a_withdrawn_default_model_is_replaced_and_a_chosen_model_is_kept() {
+    for dead in DEAD_OPENROUTER_MODELS {
+      let m = store(&[(
+        "settings",
+        serde_json::json!({ "version": SETTINGS_VERSION, "openrouter_model": dead }),
+      )]);
+      let (s, _) = migrate(|k| m.get(k).cloned());
+      assert_eq!(s.openrouter_model, DEFAULT_OPENROUTER_MODEL, "{dead}");
+      assert_eq!(s.notetaker_chat(), ("openrouter", DEFAULT_OPENROUTER_MODEL));
+    }
+    assert!(!DEAD_OPENROUTER_MODELS.contains(&DEFAULT_OPENROUTER_MODEL));
+    let m = store(&[(
+      "settings",
+      serde_json::json!({ "version": SETTINGS_VERSION, "openrouter_model": "google/gemini-2.5-flash-lite" }),
+    )]);
+    assert_eq!(
+      migrate(|k| m.get(k).cloned()).0.openrouter_model,
+      "google/gemini-2.5-flash-lite"
+    );
+  }
+
+  #[test]
   fn removed_provider_migrates_once_without_enabling_a_different_service() {
     for (previous, enabled) in [
       ("megallm", false),
@@ -742,6 +925,84 @@ mod tests {
     assert_eq!(s.lmstudio_model, "qwen/qwen3-4b-2507");
     assert_eq!(s.ollama_model, "gemma3:4b");
     assert_eq!(s.version, SETTINGS_VERSION);
+  }
+
+  #[test]
+  fn notetaker_follows_dictation_and_refinement_until_it_gets_its_own_models() {
+    let mut s = Settings::from_stored(serde_json::json!({
+      "stt_provider": "elevenlabs", "language": "bn",
+      "ai_provider": "ollama", "ollama_model": "gemma3:4b",
+      "other_stt_languages": { "deepgram": "de" }
+    }));
+    assert_eq!(s.notetaker_stt(), ("elevenlabs", "scribe_v2_realtime", "bn"));
+    assert_eq!(s.notetaker_chat(), ("ollama", "gemma3:4b"));
+    assert!(s.notetaker_live_transcript && s.notetaker_second_pass && s.notetaker_auto_summary);
+    assert!(s.notetaker_hide_from_capture);
+    assert_eq!(s.notetaker_max_minutes, 180);
+
+    // Its own provider starts from what that provider already uses for dictation.
+    SettingsPatch {
+      notetaker_stt_provider: Some("Deepgram".into()),
+      notetaker_chat_provider: Some("openrouter".into()),
+      ..Default::default()
+    }
+    .apply(&mut s);
+    assert_eq!(s.notetaker_stt(), ("deepgram", "nova-3", "de"));
+    assert_eq!(s.notetaker_chat(), ("openrouter", DEFAULT_OPENROUTER_MODEL));
+    SettingsPatch {
+      notetaker_stt_model: Some(" nova-2 ".into()),
+      notetaker_language: Some("multi".into()),
+      notetaker_chat_model: Some("google/gemini-flash".into()),
+      notetaker_max_minutes: Some(9_999),
+      notetaker_second_pass: Some(false),
+      ..Default::default()
+    }
+    .apply(&mut s);
+    assert_eq!(s.notetaker_stt(), ("deepgram", "nova-2", "multi"));
+    assert_eq!(s.notetaker_chat(), ("openrouter", "google/gemini-flash"));
+    assert_eq!(s.notetaker_max_minutes, 480);
+    assert!(!s.notetaker_second_pass);
+    // Dictation is untouched.
+    assert_eq!(
+      (s.stt_provider.as_str(), s.stt_model(), s.language.as_str()),
+      ("elevenlabs", "scribe_v2_realtime", "bn")
+    );
+    assert_eq!(s.refine_model(), "gemma3:4b");
+    let saved = Settings::from_stored(serde_json::to_value(&s).unwrap());
+    assert_eq!(saved, s, "survives a reload");
+
+    // Another provider drops the old provider's model and language; empty follows dictation again.
+    SettingsPatch {
+      notetaker_stt_provider: Some("local".into()),
+      notetaker_chat_provider: Some("lmstudio".into()),
+      ..Default::default()
+    }
+    .apply(&mut s);
+    assert_eq!(s.notetaker_stt(), ("local", "", "en"));
+    assert_eq!(s.notetaker_chat(), ("lmstudio", ""));
+    SettingsPatch {
+      notetaker_stt_provider: Some(String::new()),
+      notetaker_chat_provider: Some(String::new()),
+      notetaker_stt_model: Some("left-over".into()),
+      ..Default::default()
+    }
+    .apply(&mut s);
+    assert_eq!(s.notetaker_stt(), ("elevenlabs", "scribe_v2_realtime", "bn"));
+    assert_eq!(s.notetaker_chat(), ("ollama", "gemma3:4b"));
+    assert!(s.notetaker_stt_model.is_empty());
+
+    let s = Settings::from_stored(serde_json::json!({
+      "notetaker_stt_provider": "whisperx", "notetaker_chat_provider": "megallm", "notetaker_max_minutes": 0
+    }));
+    assert_eq!(s.notetaker_stt().0, "deepgram");
+    assert_eq!(s.notetaker_chat().0, "openrouter");
+    assert_eq!(s.notetaker_max_minutes, 5);
+    // A custom speech server has a single model, saved with its URL.
+    let s = Settings::from_stored(serde_json::json!({
+      "notetaker_stt_provider": "custom", "notetaker_stt_model": "other",
+      "custom_speech": { "base_url": "http://localhost:8822/v1", "model": "whisper-1" }
+    }));
+    assert_eq!(s.notetaker_stt(), ("custom", "whisper-1", "en"));
   }
 
   #[test]

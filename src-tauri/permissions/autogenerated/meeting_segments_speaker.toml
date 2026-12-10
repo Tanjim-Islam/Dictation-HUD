@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-meeting-segments-speaker"
+description = "Enables the meeting_segments_speaker command without any pre-configured scope."
+commands.allow = ["meeting_segments_speaker"]
+
+[[permission]]
+identifier = "deny-meeting-segments-speaker"
+description = "Denies the meeting_segments_speaker command without any pre-configured scope."
+commands.deny = ["meeting_segments_speaker"]

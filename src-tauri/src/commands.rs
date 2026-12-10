@@ -53,7 +53,10 @@ pub async fn update_settings(
   {
     return Err("Choose a model from OpenRouter's transcription catalog.".into());
   }
-  apply_settings_patch(&app, patch)
+  let settings = apply_settings_patch(&app, patch)?;
+  // "Hide from screen capture" takes effect on the open Notetaker windows right away.
+  crate::meeting::window::protect(&app);
+  Ok(settings)
 }
 
 /// None keeps the key for this exact destination. An explicitly empty key removes it.

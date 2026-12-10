@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notepad-open"
+description = "Enables the notepad_open command without any pre-configured scope."
+commands.allow = ["notepad_open"]
+
+[[permission]]
+identifier = "deny-notepad-open"
+description = "Denies the notepad_open command without any pre-configured scope."
+commands.deny = ["notepad_open"]

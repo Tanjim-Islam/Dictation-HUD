@@ -14,6 +14,7 @@ import {
   type RetryOptions,
 } from '@/lib/api';
 import type { SessionSnapshot } from '@/lib/session';
+import { mockNotetaker } from './mockNotetaker';
 
 const nova3 = [
   'multi',
@@ -35,7 +36,7 @@ const nova3 = [
 const defaultOpenRouterSpeechModel = 'elevenlabs/scribe-v2';
 const otherSpeechLanguages = new Map<string, string>();
 const settings: Settings = {
-  version: 6,
+  version: 7,
   auto_paste: true,
   smart_paste: true,
   autostart: false,
@@ -57,7 +58,7 @@ const settings: Settings = {
   noise_suppression: true,
   ai_refine: true,
   ai_provider: 'openrouter',
-  openrouter_model: 'dots-studio/dots-3-note-preview:free',
+  openrouter_model: 'anthropic/claude-haiku-5.5',
   ollama_model: '',
   lmstudio_model: 'google/gemma-3-12b',
   audio_retention_days: 14,
@@ -66,6 +67,16 @@ const settings: Settings = {
   context_awareness: false,
   correction_learning: 'suggest',
   coding_awareness: true,
+  notetaker_stt_provider: '',
+  notetaker_stt_model: '',
+  notetaker_language: '',
+  notetaker_chat_provider: '',
+  notetaker_chat_model: '',
+  notetaker_live_transcript: true,
+  notetaker_second_pass: true,
+  notetaker_auto_summary: true,
+  notetaker_hide_from_capture: true,
+  notetaker_max_minutes: 180,
 };
 
 let pool: PoolView = {
@@ -597,6 +608,12 @@ export function installMockBackend() {
           settings.language = otherSpeechLanguages.get(patch.stt_provider) ?? 'en';
           otherSpeechLanguages.delete(patch.stt_provider);
         }
+        // Another provider for meetings drops the model and language picked for the old one.
+        if (typeof patch.notetaker_stt_provider === 'string' && patch.notetaker_stt_provider !== settings.notetaker_stt_provider) {
+          settings.notetaker_stt_model = '';
+          settings.notetaker_language = '';
+        }
+        if (typeof patch.notetaker_chat_provider === 'string' && patch.notetaker_chat_provider !== settings.notetaker_chat_provider) settings.notetaker_chat_model = '';
         const knownFields = Object.entries(patch).filter(([key]) => Object.prototype.hasOwnProperty.call(settings, key));
         Object.assign(settings, Object.fromEntries(knownFields));
         if (!overview().refine.some((p) => p.id === settings.ai_provider)) {
@@ -682,7 +699,7 @@ export function installMockBackend() {
         if (!overview().refine.some((p) => p.id === args.provider)) throw new Error('Unknown refinement provider');
         return delay(
           [
-            'dots-studio/dots-3-note-preview:free',
+            'anthropic/claude-haiku-5.5',
             'google/gemini-2.5-flash-lite',
             'openai/gpt-4o-mini',
             'anthropic/claude-haiku-4.5',
@@ -1076,7 +1093,7 @@ export function installMockBackend() {
         snippets = snippets.filter((x) => x.id !== args.id);
         return delay(undefined as T);
       default:
-        return delay(undefined as T);
+        return (mockNotetaker(cmd, args) ?? delay(undefined)) as Promise<T>;
     }
   });
 }

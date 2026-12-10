@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-meeting-rename-speaker"
+description = "Enables the meeting_rename_speaker command without any pre-configured scope."
+commands.allow = ["meeting_rename_speaker"]
+
+[[permission]]
+identifier = "deny-meeting-rename-speaker"
+description = "Denies the meeting_rename_speaker command without any pre-configured scope."
+commands.deny = ["meeting_rename_speaker"]

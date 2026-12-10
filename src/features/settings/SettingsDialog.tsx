@@ -2,19 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Dialog as DialogPrimitive } from 'radix-ui';
 import type { LucideIcon } from 'lucide-react';
-import { AppWindow, AudioLines, Code2, History, Info, Mic, ShieldCheck, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { AppWindow, AudioLines, Code2, History, Info, Mic, NotebookPen, ShieldCheck, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { getVersion } from '@tauri-apps/api/app';
 import { transition } from '@/lib/motion';
 import { cn, keepToastsInteractive } from '@/lib/utils';
 import { AboutSection, AudioSection, CodingSection, FlowBarSection, GeneralSection, HistorySection, PrivacySection, RefinementSection, SpeechSection } from './sections';
+import { NotetakerSection } from './NotetakerSection';
 
-export type SettingsSectionId = 'general' | 'audio' | 'speech' | 'refinement' | 'flowbar' | 'coding' | 'privacy' | 'history' | 'about';
+export type SettingsSectionId = 'general' | 'audio' | 'speech' | 'refinement' | 'notetaker' | 'flowbar' | 'coding' | 'privacy' | 'history' | 'about';
 
-const SECTIONS: { id: SettingsSectionId; label: string; icon: LucideIcon; render: () => React.ReactNode }[] = [
+const SECTIONS: { id: SettingsSectionId; label: string; icon: LucideIcon; render: (go: (s: SettingsSectionId) => void) => React.ReactNode }[] = [
   { id: 'general', label: 'General', icon: SlidersHorizontal, render: () => <GeneralSection /> },
   { id: 'audio', label: 'Audio', icon: Mic, render: () => <AudioSection /> },
   { id: 'speech', label: 'Speech to text', icon: AudioLines, render: () => <SpeechSection /> },
   { id: 'refinement', label: 'AI refinement', icon: Sparkles, render: () => <RefinementSection /> },
+  { id: 'notetaker', label: 'Notetaker', icon: NotebookPen, render: (go) => <NotetakerSection onNavigate={go} /> },
   { id: 'flowbar', label: 'Flow Bar', icon: AppWindow, render: () => <FlowBarSection /> },
   { id: 'coding', label: 'Coding', icon: Code2, render: () => <CodingSection /> },
   { id: 'privacy', label: 'Privacy', icon: ShieldCheck, render: () => <PrivacySection /> },
@@ -99,7 +101,7 @@ export function SettingsDialog({
                   transition={transition.fast}
                   className="settings-content mx-auto max-w-[660px]"
                 >
-                  {active.render()}
+                  {active.render(onSectionChange)}
                 </motion.div>
               </AnimatePresence>
             </div>

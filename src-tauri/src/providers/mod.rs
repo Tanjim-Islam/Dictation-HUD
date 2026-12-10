@@ -16,6 +16,9 @@ pub mod openrouter;
 pub mod replay;
 
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -104,6 +107,18 @@ pub struct SttOptions {
   pub keyterms: Vec<String>,
 }
 
+/// One word of a stored recording's transcript, placed in the file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimedWord {
+  pub start_ms: i64,
+  pub end_ms: i64,
+  /// As it appears in the transcript, with punctuation and formatting.
+  pub text: String,
+}
+
+/// A whole-file transcription in progress. Dropping it abandons the request.
+pub type FileTranscript = Pin<Box<dyn Future<Output = Result<Vec<TimedWord>, ProviderError>> + Send>>;
+
 pub struct StreamCtx {
   pub session_id: SessionId,
   pub options: SttOptions,
@@ -183,6 +198,27 @@ pub trait SttAdapter: Send + Sync + 'static {
   /// Suppresses background provider work before capture starts. Dropped with the engine.
   fn activity_guard(&self) -> Option<Box<dyn Send + Sync>> {
     None
+  }
+  /// How many stored-audio streams may run side by side (the clean pass of a meeting). The
+  /// default suits a single local model and providers whose limits are not known.
+  fn parallel_streams(&self) -> usize {
+    2
+  }
+  /// Whether one stream can stay open across pauses: the provider sends final text on its own
+  /// whenever the speaker stops, and keeps a silent stream alive. A meeting then uses one stream
+  /// per channel for a whole take, so no utterance waits for a connection.
+  fn finals_at_pauses(&self) -> bool {
+    false
+  }
+  /// Whether the provider transcribes a whole stored recording in one request, far faster than
+  /// replaying it through a stream. A meeting's clean pass then uploads each channel once.
+  fn transcribes_files(&self) -> bool {
+    false
+  }
+  /// Transcribes a stored recording (16 kHz mono Ogg Opus) with a time for every word. Only
+  /// called when [`SttAdapter::transcribes_files`] is true.
+  fn transcribe_file(&self, _path: &Path, _options: &SttOptions) -> FileTranscript {
+    Box::pin(async { Err(ProviderError::Unsupported("whole-file transcription".into())) })
   }
   /// Starts the stream on its own task. The task must end with exactly one `Finalized` or
   /// `Failed` event unless cancelled, and must stop promptly when `cancel` fires.

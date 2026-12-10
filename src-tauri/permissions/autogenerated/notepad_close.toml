@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notepad-close"
+description = "Enables the notepad_close command without any pre-configured scope."
+commands.allow = ["notepad_close"]
+
+[[permission]]
+identifier = "deny-notepad-close"
+description = "Denies the notepad_close command without any pre-configured scope."
+commands.deny = ["notepad_close"]

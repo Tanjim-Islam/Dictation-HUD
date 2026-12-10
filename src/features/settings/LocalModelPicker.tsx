@@ -9,11 +9,17 @@ import { Row } from './parts';
 import { DownloadProgress } from './DownloadProgress';
 import { sortLocalModels, stateRow } from './local-llm';
 
-type Props = { provider: string; name: string; value: string; onChange: (v: string) => void };
+type Props = { provider: string; name: string; value: string; onChange: (v: string) => void; description?: string };
 
 /** Model row for Ollama and LM Studio: lists the user's text models, starts the server when it is
  * off, and offers two small models when none is installed. */
-export function LocalModelPicker({ provider, name, value, onChange }: Props) {
+export function LocalModelPicker({
+  provider,
+  name,
+  value,
+  onChange,
+  description = 'If the model fails or times out, the formatted transcript is pasted instead.',
+}: Props) {
   const [status, setStatus] = useState<LocalLlmStatus | null>(null);
   const [state, setState] = useState<LocalLlmState>('running');
   const [pull, setPull] = useState<{ model: string; pct: number } | null>(null);
@@ -72,7 +78,7 @@ export function LocalModelPicker({ provider, name, value, onChange }: Props) {
     <>
       <Row
         title="Model"
-        description="If the model fails or times out, the formatted transcript is pasted instead."
+        description={description}
         control={
           <Select value={models.some((m) => m.id === value) ? value : undefined} onValueChange={onChange} disabled={models.length === 0}>
             <SelectTrigger className="w-[300px] max-w-full" aria-label={`AI model, ${models.find((m) => m.id === value)?.name ?? (models.length ? 'Choose a model' : 'No models')}`}>

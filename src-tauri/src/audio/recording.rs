@@ -386,6 +386,215 @@ pub fn finalize_staging(staging: &Path, archive: &Path) -> Result<EncodedInfo, R
   Ok(info)
 }
 
+fn read_full(r: &mut impl Read, buf: &mut [u8]) -> Result<usize, RecordingError> {
+  let mut n = 0;
+  while n < buf.len() {
+    match r.read(&mut buf[n..]) {
+      Ok(0) => break,
+      Ok(k) => n += k,
+      Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+      Err(e) => return Err(io(e)),
+    }
+  }
+  Ok(n)
+}
+
+/// Encodes a raw staging file to Ogg Opus without loading it whole (meeting audio can be hours
+/// long), then decodes the result once to verify it. The staging file is left for the caller.
+pub fn encode_staging_stream(staging: &Path, out: &Path) -> Result<EncodedInfo, RecordingError> {
+  let total = std::fs::metadata(staging).map_err(io)?.len() / 2;
+  if total == 0 {
+    return Err(RecordingError::Empty);
+  }
+  let codec = |e: opus::Error| RecordingError::Codec(e.description().to_string());
+  let mut enc = opus::Encoder::new(SAMPLE_RATE, opus::Channels::Mono, opus::Application::Voip).map_err(codec)?;
+  enc.set_bitrate(opus::Bitrate::Bits(BITRATE)).map_err(codec)?;
+  let lookahead = enc.get_lookahead().map_err(codec)? as u64;
+  let pre_skip = (lookahead * GRANULE_PER_SAMPLE) as u16;
+
+  if let Some(dir) = out.parent() {
+    std::fs::create_dir_all(dir).map_err(io)?;
+  }
+  let tmp = out.with_extension("opus.part");
+  let mut w = ogg::writing::PacketWriter::new(BufWriter::new(File::create(&tmp).map_err(io)?));
+  let serial: u32 = 0x4448_5544;
+  w.write_packet(opus_head(pre_skip), serial, PacketWriteEndInfo::EndPage, 0)
+    .map_err(io)?;
+  w.write_packet(opus_tags(), serial, PacketWriteEndInfo::EndPage, 0)
+    .map_err(io)?;
+
+  let mut reader = BufReader::with_capacity(256 * 1024, File::open(staging).map_err(io)?);
+  let frames = (total + lookahead).div_ceil(OPUS_FRAME as u64);
+  let mut bytes = [0u8; OPUS_FRAME * 2];
+  let mut frame = [0i16; OPUS_FRAME];
+  let mut packet = vec![0u8; 4000];
+  for i in 0..frames {
+    // Past the end of the file the frame is silence: it flushes the encoder's lookahead.
+    let got = read_full(&mut reader, &mut bytes)? / 2;
+    for (j, s) in frame.iter_mut().enumerate() {
+      *s = if j < got {
+        i16::from_le_bytes([bytes[j * 2], bytes[j * 2 + 1]])
+      } else {
+        0
+      };
+    }
+    let n = enc.encode(&frame, &mut packet).map_err(codec)?;
+    let last = i + 1 == frames;
+    let granule = if last {
+      pre_skip as u64 + total * GRANULE_PER_SAMPLE
+    } else {
+      pre_skip as u64 + (i + 1) * OPUS_FRAME as u64 * GRANULE_PER_SAMPLE
+    };
+    let end = if last {
+      PacketWriteEndInfo::EndStream
+    } else {
+      PacketWriteEndInfo::NormalPacket
+    };
+    w.write_packet(packet[..n].to_vec(), serial, end, granule).map_err(io)?;
+  }
+  let mut inner = w.into_inner();
+  inner.flush().map_err(io)?;
+  inner.get_ref().sync_all().map_err(io)?;
+  drop(inner);
+
+  let decoded = OpusPcmReader::open(&tmp).and_then(|mut r| {
+    let mut n = 0u64;
+    let mut buf = Vec::new();
+    while r.next_packet(&mut buf)? {
+      n += buf.len() as u64;
+      buf.clear();
+    }
+    Ok(n + buf.len() as u64)
+  });
+  match decoded {
+    Ok(n) if (n as i64 - total as i64).abs() <= OPUS_FRAME as i64 => {}
+    Ok(n) => {
+      let _ = std::fs::remove_file(&tmp);
+      return Err(RecordingError::Verify(format!("length {n} vs {total}")));
+    }
+    Err(e) => {
+      let _ = std::fs::remove_file(&tmp);
+      return Err(e);
+    }
+  }
+  std::fs::rename(&tmp, out).map_err(io)?;
+  let bytes = std::fs::metadata(out).map_err(io)?.len();
+  Ok(EncodedInfo {
+    path: out.to_path_buf(),
+    bytes,
+    samples: total,
+  })
+}
+
+/// Streams a file written by this module back as 16 kHz mono PCM, one Opus packet at a time.
+pub struct OpusPcmReader {
+  reader: ogg::reading::PacketReader<BufReader<File>>,
+  decoder: opus::Decoder,
+  pre_skip: u64,
+  /// Samples still to drop at the start (the encoder's pre-skip).
+  skip: usize,
+  emitted: u64,
+  buf: Vec<i16>,
+}
+
+impl OpusPcmReader {
+  pub fn open(path: &Path) -> Result<Self, RecordingError> {
+    let mut reader = ogg::reading::PacketReader::new(BufReader::new(File::open(path).map_err(io)?));
+    let head = reader
+      .read_packet()
+      .map_err(|e| RecordingError::Codec(e.to_string()))?
+      .ok_or(RecordingError::Empty)?;
+    if head.data.len() < 19 || &head.data[..8] != b"OpusHead" {
+      return Err(RecordingError::Codec("missing OpusHead".into()));
+    }
+    let pre_skip = u16::from_le_bytes([head.data[10], head.data[11]]) as u64;
+    let _tags = reader.read_packet().map_err(|e| RecordingError::Codec(e.to_string()))?;
+    let decoder = opus::Decoder::new(SAMPLE_RATE, opus::Channels::Mono)
+      .map_err(|e| RecordingError::Codec(e.description().to_string()))?;
+    Ok(Self {
+      reader,
+      decoder,
+      pre_skip,
+      skip: (pre_skip / GRANULE_PER_SAMPLE) as usize,
+      emitted: 0,
+      buf: vec![0i16; 5_760],
+    })
+  }
+
+  /// Appends the next packet's samples to `out`. Returns `false` after the last packet.
+  pub fn next_packet(&mut self, out: &mut Vec<i16>) -> Result<bool, RecordingError> {
+    let Some(p) = self
+      .reader
+      .read_packet()
+      .map_err(|e| RecordingError::Codec(e.to_string()))?
+    else {
+      return Ok(false);
+    };
+    let n = self
+      .decoder
+      .decode(&p.data, &mut self.buf, false)
+      .map_err(|e| RecordingError::Codec(e.description().to_string()))?;
+    let drop = self.skip.min(n);
+    self.skip -= drop;
+    let mut take = n - drop;
+    let last = p.last_in_stream();
+    if last && p.absgp_page() > self.pre_skip {
+      // The final granule is the real length: it trims the padding added for the encoder.
+      let total = (p.absgp_page() - self.pre_skip) / GRANULE_PER_SAMPLE;
+      take = take.min(total.saturating_sub(self.emitted) as usize);
+    }
+    out.extend_from_slice(&self.buf[drop..drop + take]);
+    self.emitted += take as u64;
+    Ok(!last)
+  }
+}
+
+/// Decodes `len` samples starting at sample `start`. Packets before the range are skipped
+/// without decoding, apart from a short warm-up so the decoder has settled.
+pub fn decode_ogg_opus_range(path: &Path, start: u64, len: usize) -> Result<Vec<i16>, RecordingError> {
+  const WARM_UP_PACKETS: u64 = 5;
+  let codec = |e: opus::Error| RecordingError::Codec(e.description().to_string());
+  let read = |e: ogg::OggReadError| RecordingError::Codec(e.to_string());
+  let mut r = ogg::reading::PacketReader::new(BufReader::new(File::open(path).map_err(io)?));
+  let head = r.read_packet().map_err(read)?.ok_or(RecordingError::Empty)?;
+  if head.data.len() < 19 || &head.data[..8] != b"OpusHead" {
+    return Err(RecordingError::Codec("missing OpusHead".into()));
+  }
+  let pre_skip = u16::from_le_bytes([head.data[10], head.data[11]]) as u64;
+  let _tags = r.read_packet().map_err(read)?;
+  // Positions in the decoder's output, which starts `pre_skip` samples before the audio.
+  let first = start + pre_skip / GRANULE_PER_SAMPLE;
+  let decode_from = (first / OPUS_FRAME as u64).saturating_sub(WARM_UP_PACKETS);
+  let mut dec = opus::Decoder::new(SAMPLE_RATE, opus::Channels::Mono).map_err(codec)?;
+  let mut buf = vec![0i16; 5_760];
+  let mut out = Vec::with_capacity(len);
+  let mut index = 0u64;
+  let mut pos = decode_from * OPUS_FRAME as u64;
+  let mut total = None;
+  while let Some(p) = r.read_packet().map_err(read)? {
+    if p.last_in_stream() && p.absgp_page() > pre_skip {
+      total = Some((p.absgp_page() - pre_skip) / GRANULE_PER_SAMPLE);
+    }
+    if index >= decode_from {
+      let n = dec.decode(&p.data, &mut buf, false).map_err(codec)?;
+      for (k, s) in buf[..n].iter().enumerate() {
+        if pos + k as u64 >= first && out.len() < len {
+          out.push(*s);
+        }
+      }
+      pos += n as u64;
+      if out.len() >= len {
+        break;
+      }
+    }
+    index += 1;
+  }
+  if let Some(total) = total {
+    out.truncate(total.saturating_sub(start) as usize);
+  }
+  Ok(out)
+}
+
 pub(crate) fn wav_spec() -> hound::WavSpec {
   hound::WavSpec {
     channels: 1,
@@ -524,6 +733,104 @@ mod tests {
     std::fs::write(&blocker, b"x").unwrap();
     assert!(RecordingWriter::create(&blocker.join("x.pcm")).is_err());
     let _ = std::fs::remove_file(blocker);
+  }
+
+  /// A tone whose pitch steps every second, so any second can be told apart after decoding.
+  fn stepped(secs: usize) -> Vec<i16> {
+    (0..secs * SAMPLE_RATE as usize)
+      .map(|i| {
+        let hz = 300.0 + 200.0 * (i / SAMPLE_RATE as usize) as f32;
+        ((i as f32 / SAMPLE_RATE as f32 * hz * std::f32::consts::TAU).sin() * 9000.0) as i16
+      })
+      .collect()
+  }
+
+  fn write_staging(name: &str, pcm: &[i16]) -> PathBuf {
+    let path = tmp(name);
+    std::fs::write(&path, pcm.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+    path
+  }
+
+  /// Zero crossings per second: a cheap pitch estimate that survives Opus.
+  fn crossings(pcm: &[i16]) -> usize {
+    pcm.windows(2).filter(|w| (w[0] < 0) != (w[1] < 0)).count() * SAMPLE_RATE as usize / pcm.len().max(1)
+  }
+
+  #[test]
+  fn streamed_encode_matches_the_in_memory_encoder_and_keeps_staging() {
+    let pcm = stepped(3);
+    let staging = write_staging("stream.pcm", &pcm);
+    let out = tmp("stream.opus");
+    let info = encode_staging_stream(&staging, &out).unwrap();
+    assert_eq!(info.samples, pcm.len() as u64);
+    assert!(staging.exists(), "the caller deletes staging after its own checks");
+    assert!(!out.with_extension("opus.part").exists());
+    let decoded = decode_ogg_opus(&out).unwrap();
+    assert_eq!(decoded.len(), pcm.len());
+    let mut streamed = Vec::new();
+    let mut reader = OpusPcmReader::open(&out).unwrap();
+    while reader.next_packet(&mut streamed).unwrap() {}
+    assert_eq!(streamed, decoded, "packet by packet equals the whole-file decode");
+    let _ = std::fs::remove_file(staging);
+    let _ = std::fs::remove_file(out);
+  }
+
+  #[test]
+  fn streamed_encode_handles_odd_lengths_and_empty_files() {
+    // Not a multiple of the Opus frame, plus a dangling byte from a cut-off write.
+    let pcm = tone(0.333);
+    let staging = tmp("odd.pcm");
+    let mut bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+    bytes.push(7);
+    std::fs::write(&staging, bytes).unwrap();
+    let out = tmp("odd.opus");
+    assert_eq!(encode_staging_stream(&staging, &out).unwrap().samples, pcm.len() as u64);
+    assert_eq!(decode_ogg_opus(&out).unwrap().len(), pcm.len());
+    let empty = write_staging("empty.pcm", &[]);
+    assert!(matches!(
+      encode_staging_stream(&empty, &tmp("empty.opus")),
+      Err(RecordingError::Empty)
+    ));
+    for p in [staging, out, empty] {
+      let _ = std::fs::remove_file(p);
+    }
+  }
+
+  #[test]
+  fn range_decode_returns_the_requested_window() {
+    let pcm = stepped(6);
+    let staging = write_staging("range.pcm", &pcm);
+    let out = tmp("range.opus");
+    encode_staging_stream(&staging, &out).unwrap();
+    let whole = decode_ogg_opus(&out).unwrap();
+    let rate = SAMPLE_RATE as u64;
+    for second in [0u64, 2, 5] {
+      let window = decode_ogg_opus_range(&out, second * rate, rate as usize).unwrap();
+      assert_eq!(window.len(), rate as usize);
+      let expected = &pcm[(second * rate) as usize..((second + 1) * rate) as usize];
+      let (got, want) = (crossings(&window), crossings(expected));
+      assert!(
+        got.abs_diff(want) <= want / 10 + 20,
+        "second {second}: {got} vs {want} crossings"
+      );
+    }
+    // A window that starts mid-packet lines up with the whole-file decode after the warm-up.
+    let start = 2 * rate + 1_234;
+    let window = decode_ogg_opus_range(&out, start, 4_000).unwrap();
+    let reference = &whole[start as usize..start as usize + 4_000];
+    let error: f64 = window
+      .iter()
+      .zip(reference)
+      .map(|(a, b)| (*a as f64 - *b as f64).abs())
+      .sum::<f64>()
+      / 4_000.0;
+    assert!(error < 400.0, "mean sample error {error}");
+    // Past the end: only what exists, never the encoder's padding.
+    let tail = decode_ogg_opus_range(&out, 6 * rate - 100, 5_000).unwrap();
+    assert_eq!(tail.len(), 100);
+    assert!(decode_ogg_opus_range(&out, 7 * rate, 100).unwrap().is_empty());
+    let _ = std::fs::remove_file(staging);
+    let _ = std::fs::remove_file(out);
   }
 
   #[test]

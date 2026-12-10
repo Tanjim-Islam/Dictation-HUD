@@ -36,11 +36,14 @@ export function Sidebar({
   active,
   onSelect,
   onOpenSettings,
+  footer,
 }: {
   items: NavItem[];
   active: string;
   onSelect: (id: string) => void;
   onOpenSettings: () => void;
+  /** Shown above the Settings button (the recording card). */
+  footer?: React.ReactNode;
 }) {
   return (
     <aside className="flex w-14 shrink-0 flex-col overflow-y-auto px-1 pb-2 md:w-[218px] md:px-3 md:pb-3">
@@ -55,6 +58,7 @@ export function Sidebar({
         ))}
       </nav>
       <div className="flex-1" />
+      {footer}
       <UpdateNotice />
       <div className="flex flex-col gap-1 border-t border-border pt-3">
         <NavButton item={{ id: 'settings', label: 'Settings', icon: SettingsIcon }} active={false} onClick={onOpenSettings} />

@@ -8,6 +8,7 @@ pub mod drafts;
 pub mod history;
 pub mod insights;
 pub mod lexicon;
+pub mod meetings;
 pub mod sessions;
 pub mod versions;
 
@@ -156,6 +157,72 @@ const MIGRATIONS: &[&str] = &[
   );
   "#,
   "DROP INDEX IF EXISTS sessions_created; CREATE INDEX sessions_created ON sessions(created_at DESC, id DESC);",
+  // v8: Notetaker. A meeting is recorded in takes (one per start or resume). Each take has a
+  // microphone and a system-audio file. Segments are kept per pass: 1 is the live text, 2 is
+  // the clean pass made from the stored audio; a take shows pass 2 once `refined` is set.
+  r#"
+  CREATE TABLE meeting_folders (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE meetings (
+    id               TEXT PRIMARY KEY,
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL,
+    title            TEXT NOT NULL DEFAULT '',
+    title_source     TEXT NOT NULL DEFAULT 'none',
+    status           TEXT NOT NULL,
+    stage            TEXT,
+    progress         REAL,
+    failure          TEXT,
+    notes            TEXT NOT NULL DEFAULT '',
+    summary          TEXT,
+    summary_status   TEXT NOT NULL DEFAULT 'none',
+    recorded_ms      INTEGER NOT NULL DEFAULT 0,
+    stt_provider     TEXT NOT NULL,
+    stt_model        TEXT NOT NULL,
+    language         TEXT NOT NULL,
+    speakers         TEXT NOT NULL DEFAULT '{}',
+    folder_id        TEXT REFERENCES meeting_folders(id) ON DELETE SET NULL,
+    audio_deleted_at INTEGER
+  );
+  CREATE INDEX meetings_created ON meetings(created_at DESC, id DESC);
+  CREATE TABLE meeting_takes (
+    meeting_id  TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    idx         INTEGER NOT NULL,
+    started_at  INTEGER NOT NULL,
+    offset_ms   INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    audio_state TEXT NOT NULL,
+    audio_bytes INTEGER NOT NULL DEFAULT 0,
+    refined     INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (meeting_id, idx)
+  );
+  CREATE TABLE meeting_segments (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    pass       INTEGER NOT NULL,
+    take       INTEGER NOT NULL,
+    channel    TEXT NOT NULL,
+    speaker    TEXT NOT NULL,
+    start_ms   INTEGER NOT NULL,
+    end_ms     INTEGER NOT NULL,
+    text       TEXT NOT NULL,
+    edited     INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX meeting_segments_order ON meeting_segments(meeting_id, take, pass, start_ms);
+  CREATE TABLE meeting_messages (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    meeting_id TEXT REFERENCES meetings(id) ON DELETE CASCADE,
+    role       TEXT NOT NULL,
+    content    TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'ok',
+    model      TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX meeting_messages_thread ON meeting_messages(meeting_id, id);
+  "#,
 ];
 
 pub struct Db {

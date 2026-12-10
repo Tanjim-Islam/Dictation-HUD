@@ -40,7 +40,7 @@ use crate::providers::AudioMsg;
 /// Samples handed to the provider per message (100 ms).
 const PROVIDER_BATCH: usize = 1_600;
 /// Ring capacity per stream: 2 s at 48 kHz.
-const RING: usize = 96_000;
+pub(crate) const RING: usize = 96_000;
 /// Keep the echo reference close to realtime; drop backlog beyond 200 ms.
 const MAX_REF_BACKLOG: usize = 20 * FRAME;
 
@@ -159,7 +159,9 @@ where
     .map_err(|e| AudioError::Open(e.to_string()))
 }
 
-fn open_stream(
+/// Opens an input stream that downmixes to mono into `producer`. On an output device this is a
+/// loopback of what the device plays.
+pub(crate) fn open_stream(
   device: &cpal::Device,
   supported: cpal::SupportedStreamConfig,
   producer: rtrb::Producer<f32>,
