@@ -3,7 +3,9 @@ import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/misc';
-import { api, onMeetingChange, type Settings } from '@/lib/api';
+import { api, errorMessage, onMeetingChange, type MeetingAccess, type MeetingPermissions, type Settings } from '@/lib/api';
+import { IS_MAC } from '@/lib/platform';
+import { toast } from 'sonner';
 import { bytesLabel } from '@/features/history/format';
 import { languageLabel, sortLanguages } from '@/lib/languages';
 import { useSettings } from './settings-context';
@@ -39,6 +41,71 @@ function chatModel(s: Settings, provider: string) {
   if (provider === 'custom') return s.custom_refinement.model;
   if (provider === 'lmstudio') return s.lmstudio_model;
   return s.openrouter_model;
+}
+
+const ACCESS_LABEL: Record<MeetingAccess, string> = {
+  allowed: 'Allowed',
+  denied: 'Not allowed',
+  not_asked: 'Not asked yet',
+  unknown: 'Asked on first recording',
+};
+
+/** macOS asks for the microphone and for System Audio Recording separately. Shows both and a
+ * way to fix each. The status is read again whenever the window comes back into focus, as the
+ * user changes it in System Settings. */
+function MacAccess() {
+  const [access, setAccess] = useState<MeetingPermissions | null>(null);
+  useEffect(() => {
+    const load = () =>
+      api.notetaker
+        .permissions()
+        .then(setAccess)
+        .catch(() => {});
+    load();
+    window.addEventListener('focus', load);
+    const timer = window.setInterval(load, 4000);
+    return () => {
+      window.removeEventListener('focus', load);
+      window.clearInterval(timer);
+    };
+  }, []);
+  if (!access) return null;
+  const fix = (kind: 'microphone' | 'system_audio') =>
+    void api.notetaker.fixPermission(kind).catch((e) => toast.error('Could not open System Settings', { description: errorMessage(e) }));
+  const rows: { kind: 'microphone' | 'system_audio'; title: string; status: MeetingAccess; path: string; what: string }[] = [
+    { kind: 'microphone', title: 'Microphone', status: access.microphone, path: access.microphone_path, what: 'Records you, the “You” side.' },
+    {
+      kind: 'system_audio',
+      title: 'System audio',
+      status: access.system_audio,
+      path: access.system_audio_path,
+      what: 'Records what the computer plays, the “Them” side. Without it, that side stays silent.',
+    },
+  ];
+  return (
+    <>
+      <GroupLabel>macOS access</GroupLabel>
+      <Group>
+        {rows.map((r) => (
+          <Row
+            key={r.kind}
+            title={r.title}
+            description={r.status === 'allowed' ? r.what : `${r.what} Change it in ${r.path}.`}
+            control={
+              <div className="flex items-center gap-2">
+                <span className={r.status === 'denied' ? 'text-[14px] font-medium text-danger' : 'text-[14px] text-ink-muted'}>{ACCESS_LABEL[r.status]}</span>
+                {r.status !== 'allowed' && (
+                  <Button size="sm" variant="secondary" onClick={() => fix(r.kind)}>
+                    {r.status === 'not_asked' ? 'Ask now' : 'Open System Settings'}
+                  </Button>
+                )}
+              </div>
+            }
+          />
+        ))}
+      </Group>
+    </>
+  );
 }
 
 export function NotetakerSection({ onNavigate }: { onNavigate: (section: 'speech' | 'refinement') => void }) {
@@ -261,6 +328,8 @@ export function NotetakerSection({ onNavigate }: { onNavigate: (section: 'speech
           }
         />
       </Group>
+
+      {IS_MAC && <MacAccess />}
 
       <GroupLabel>Storage</GroupLabel>
       <Group>

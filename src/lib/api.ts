@@ -374,6 +374,15 @@ export type MeetingMessage = {
   model: string | null;
   created_at: number;
 };
+/** `unknown`: macOS does not say (System Audio Recording has no public status call). */
+export type MeetingAccess = 'allowed' | 'denied' | 'not_asked' | 'unknown';
+export type MeetingPermissions = {
+  microphone: MeetingAccess;
+  system_audio: MeetingAccess;
+  microphone_path: string;
+  system_audio_path: string;
+};
+
 export type MeetingLive = {
   meeting_id: string;
   take: number;
@@ -502,6 +511,10 @@ export const api = {
     list: (query: MeetingQuery = {}) => invoke<MeetingItem[]>('meetings_list', { query }),
     get: (id: string) => invoke<MeetingDetail>('meeting_get', { id }),
     live: () => invoke<MeetingLive | null>('meeting_live'),
+    /** Microphone and system-audio access. Always allowed outside macOS. */
+    permissions: () => invoke<MeetingPermissions>('meeting_permissions'),
+    /** Shows the macOS prompt, or opens System Settings when access was refused before. */
+    fixPermission: (kind: 'microphone' | 'system_audio') => invoke<void>('meeting_fix_permission', { kind }),
     start: () => invoke<string>('meeting_start'),
     resume: (id: string) => invoke<string>('meeting_resume', { id }),
     stop: () => invoke<string | null>('meeting_stop'),

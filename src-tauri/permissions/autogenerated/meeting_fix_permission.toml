@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-meeting-fix-permission"
+description = "Enables the meeting_fix_permission command without any pre-configured scope."
+commands.allow = ["meeting_fix_permission"]
+
+[[permission]]
+identifier = "deny-meeting-fix-permission"
+description = "Denies the meeting_fix_permission command without any pre-configured scope."
+commands.deny = ["meeting_fix_permission"]

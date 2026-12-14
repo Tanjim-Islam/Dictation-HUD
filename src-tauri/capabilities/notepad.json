@@ -17,6 +17,8 @@
     "allow-get-settings",
     "allow-meeting-get",
     "allow-meeting-live",
+    "allow-meeting-permissions",
+    "allow-meeting-fix-permission",
     "allow-meeting-start",
     "allow-meeting-resume",
     "allow-meeting-stop",

@@ -2,7 +2,7 @@ fn main() {
   #[cfg(target_os = "macos")]
   {
     let mut build = cc::Build::new();
-    for file in ["Target", "Sparkle", "Audio", "Pasteboard"] {
+    for file in ["Target", "Sparkle", "Audio", "Pasteboard", "Notetaker"] {
       let path = format!("macos/{file}.m");
       println!("cargo:rerun-if-changed={path}");
       build.file(path);
@@ -12,7 +12,13 @@ fn main() {
       .flag("-mmacosx-version-min=14.2")
       .flag("-Ftarget/sparkle")
       .compile("dictation_mac");
-    for framework in ["AppKit", "ApplicationServices", "AVFoundation", "CoreAudio"] {
+    for framework in [
+      "AppKit",
+      "ApplicationServices",
+      "AVFoundation",
+      "CoreAudio",
+      "CoreGraphics",
+    ] {
       println!("cargo:rustc-link-lib=framework={framework}");
     }
   }
@@ -37,6 +43,8 @@ fn main() {
     "meetings_list",
     "meeting_get",
     "meeting_live",
+    "meeting_permissions",
+    "meeting_fix_permission",
     "meeting_start",
     "meeting_resume",
     "meeting_stop",

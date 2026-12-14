@@ -4,6 +4,7 @@
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
 #import <mach/mach.h>
+#import <dlfcn.h>
 
 bool dh_microphone_authorized(void) {
     @autoreleasepool {
@@ -33,6 +34,8 @@ uint64_t dh_available_memory(void) {
     return result == KERN_SUCCESS ? ((uint64_t)vm.free_count + vm.inactive_count) * vm_kernel_page_size : 0;
 }
 
+static bool readProperty(AudioObjectID obj, AudioObjectPropertySelector selector, void *value, UInt32 size);
+
 // A full-duplex output device also has a microphone. Expose only its playback as an input.
 OSStatus dh_open_output_tap(const char *outputUID, const char *aggregateUID, AudioObjectID *tap, AudioObjectID *device) {
     @autoreleasepool {
@@ -56,6 +59,98 @@ OSStatus dh_open_output_tap(const char *outputUID, const char *aggregateUID, Aud
         return status;
     }
 }
+// Meetings: everything the computer plays, from every process except this one, mixed to
+// stereo. A global tap follows the audio whichever output device plays it.
+OSStatus dh_open_system_tap(const char *aggregateUID, AudioObjectID *tap, AudioObjectID *device) {
+    @autoreleasepool {
+        NSMutableArray<NSNumber *> *excluded = [NSMutableArray array];
+        AudioObjectPropertyAddress a = {kAudioHardwarePropertyTranslatePIDToProcessObject,
+            kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+        pid_t pid = getpid();
+        AudioObjectID own = kAudioObjectUnknown;
+        UInt32 size = sizeof(own);
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, sizeof(pid), &pid, &size, &own) == noErr
+            && own != kAudioObjectUnknown) {
+            [excluded addObject:@(own)];
+        }
+        CATapDescription *desc = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:excluded];
+        desc.privateTap = YES;
+        desc.muteBehavior = CATapUnmuted;
+        desc.name = @"Dictation HUD meeting audio";
+        OSStatus status = AudioHardwareCreateProcessTap(desc, tap);
+        if (status != noErr) return status;
+        NSDictionary *properties = @{
+            @kAudioAggregateDeviceNameKey: desc.name,
+            @kAudioAggregateDeviceUIDKey: [NSString stringWithUTF8String:aggregateUID],
+            @kAudioAggregateDeviceIsPrivateKey: @YES,
+            @kAudioAggregateDeviceTapAutoStartKey: @YES,
+            @kAudioAggregateDeviceTapListKey: @[@{@kAudioSubTapUIDKey: desc.UUID.UUIDString,
+                                                   @kAudioSubTapDriftCompensationKey: @YES}]
+        };
+        status = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)properties, device);
+        if (status != noErr) AudioHardwareDestroyProcessTap(*tap);
+        return status;
+    }
+}
+
+// Whether any other process is playing sound right now. Used to tell a silent call apart from a
+// tap that macOS keeps silent because System Audio Recording is not allowed.
+bool dh_other_process_playing(void) {
+    AudioObjectPropertyAddress a = {kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &a, 0, NULL, &size) != noErr || !size) return false;
+    AudioObjectID *objects = malloc(size);
+    if (!objects) return false;
+    bool playing = false;
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &size, objects) == noErr) {
+        for (UInt32 i = 0; i < size / sizeof(*objects) && !playing; i++) {
+            pid_t pid = 0;
+            UInt32 output = 0;
+            if (!readProperty(objects[i], kAudioProcessPropertyPID, &pid, sizeof(pid)) || pid <= 0 || pid == getpid()) continue;
+            playing = readProperty(objects[i], kAudioProcessPropertyIsRunningOutput, &output, sizeof(output)) && output;
+        }
+    }
+    free(objects);
+    return playing;
+}
+
+// System Audio Recording has no public status API. The TCC preflight call answers 0 (allowed),
+// 1 (denied) or 2 (not asked yet). It is looked up at run time; -1 when it is not available.
+int dh_system_audio_permission(void) {
+    static int (*preflight)(CFStringRef, CFDictionaryRef);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_LAZY);
+        if (tcc) preflight = dlsym(tcc, "TCCAccessPreflight");
+    });
+    if (!preflight) return -1;
+    return preflight(CFSTR("kTCCServiceAudioCapture"), NULL);
+}
+
+// Asks once for System Audio Recording. The answer arrives later; callers read the status again.
+void dh_request_system_audio_permission(void) {
+    static void (*request)(CFStringRef, CFDictionaryRef, void (^)(BOOL));
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_LAZY);
+        if (tcc) request = dlsym(tcc, "TCCAccessRequest");
+    });
+    if (request) request(CFSTR("kTCCServiceAudioCapture"), NULL, ^(BOOL granted) { (void)granted; });
+}
+
+// 0 allowed, 1 denied or restricted, 2 not asked yet.
+int dh_microphone_permission(void) {
+    switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]) {
+        case AVAuthorizationStatusAuthorized: return 0;
+        case AVAuthorizationStatusNotDetermined: return 2;
+        default: return 1;
+    }
+}
+
+void dh_request_microphone_permission(void) {
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) { (void)granted; }];
+}
+
 void dh_close_output_tap(AudioObjectID tap, AudioObjectID device) {
     AudioHardwareDestroyAggregateDevice(device);
     AudioHardwareDestroyProcessTap(tap);

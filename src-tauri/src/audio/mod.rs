@@ -3,6 +3,8 @@
 pub mod capture;
 pub mod dsp;
 pub mod levels;
+#[cfg(target_os = "macos")]
+pub mod mac_tap;
 pub mod mute;
 pub mod recording;
 pub mod store;

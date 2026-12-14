@@ -508,6 +508,18 @@ export function mockNotetaker(cmd: string, args: Record<string, unknown>): Promi
       return wait(detail(find(args.id)));
     case 'meeting_live':
       return wait(live ? { meeting_id: live.id, take: live.take, offset_ms: live.offset, started_at: live.startedAt, live_text: true, notice: null } : null, 30);
+    case 'meeting_permissions': {
+      // `?access=denied` in the hash shows the refused state.
+      const refused = /[?&]access=denied/.test(window.location.hash);
+      return wait({
+        microphone: 'allowed',
+        system_audio: refused ? 'denied' : 'unknown',
+        microphone_path: 'System Settings > Privacy & Security > Microphone',
+        system_audio_path: 'System Settings > Privacy & Security > Screen & System Audio Recording > System Audio Recording Only',
+      });
+    }
+    case 'meeting_fix_permission':
+      return wait(undefined);
     case 'meeting_start':
       return wait(begin(), 200);
     case 'meeting_resume': {

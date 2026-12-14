@@ -215,6 +215,22 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
     main.hidden_title = true;
     main.title_bar_style = tauri::TitleBarStyle::Transparent;
   }
+  #[cfg(target_os = "macos")]
+  if let Some(notepad) = context
+    .config_mut()
+    .app
+    .windows
+    .iter_mut()
+    .find(|w| w.label == meeting::window::NOTEPAD)
+  {
+    // The Notepad gets the standard traffic-light buttons and a native resizable frame. Its
+    // close button only hides it (see the window events below).
+    notepad.decorations = true;
+    notepad.hidden_title = true;
+    notepad.title_bar_style = tauri::TitleBarStyle::Overlay;
+    // Centred on the 44 px header row.
+    notepad.traffic_light_position = Some(tauri::utils::config::LogicalPosition { x: 16.0, y: 22.0 });
+  }
   let app = tauri::Builder::default()
     .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
       show_main_window(app)
@@ -389,6 +405,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       meeting::commands::meetings_list,
       meeting::commands::meeting_get,
       meeting::commands::meeting_live,
+      meeting::commands::meeting_permissions,
+      meeting::commands::meeting_fix_permission,
       meeting::commands::meeting_start,
       meeting::commands::meeting_resume,
       meeting::commands::meeting_stop,

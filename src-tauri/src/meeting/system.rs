@@ -8,6 +8,10 @@
 //!
 //! Opening never fails the meeting: with no output device the channel is silence until one
 //! appears.
+//!
+//! On Windows this is a WASAPI loopback of the default output. On macOS it is a Core Audio
+//! process tap of every app but this one (see `audio::mac_tap`); the tap needs the System Audio
+//! Recording permission, and without it macOS hands over silence instead of an error.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -30,6 +34,8 @@ const DEVICE_CHECK: Duration = Duration::from_secs(2);
 pub struct SystemOutputs {
   pub levels: Arc<LevelMeter>,
   pub frame_sinks: Vec<FrameSink>,
+  /// Set once the device hands over a sample that is not silence.
+  pub heard: Arc<AtomicBool>,
 }
 
 struct Feed {
@@ -40,6 +46,9 @@ struct Feed {
 struct Open {
   // Dropped (and the stream closed) when a new device replaces it.
   _stream: cpal::Stream,
+  // The stream reads the tap's device, so it goes first (fields drop in order).
+  #[cfg(target_os = "macos")]
+  _tap: crate::audio::mac_tap::Tap,
   id: Option<String>,
   lost: Arc<AtomicBool>,
 }
@@ -51,6 +60,8 @@ pub struct SystemCapture {
   dsp_thread: Option<JoinHandle<u64>>,
 }
 
+/// Identifies what the channel follows. A change reopens the capture.
+#[cfg(not(target_os = "macos"))]
 fn default_output_id(host: &cpal::Host) -> Option<String> {
   host
     .default_output_device()
@@ -58,6 +69,17 @@ fn default_output_id(host: &cpal::Host) -> Option<String> {
     .map(|i| i.to_string())
 }
 
+/// The tap hears every output device, but its format follows the default one: a new default
+/// output or a new sample rate reopens it so the audio is never resampled at the wrong rate.
+#[cfg(target_os = "macos")]
+fn default_output_id(host: &cpal::Host) -> Option<String> {
+  let device = host.default_output_device()?;
+  let id = device.id().ok()?;
+  let rate = device.default_output_config().map(|c| c.sample_rate()).unwrap_or(0);
+  Some(format!("{id}@{rate}"))
+}
+
+#[cfg(not(target_os = "macos"))]
 fn open_default(host: &cpal::Host) -> Result<(Open, Feed), AudioError> {
   let device = host.default_output_device().ok_or(AudioError::NoDevice)?;
   let config = device
@@ -70,6 +92,28 @@ fn open_default(host: &cpal::Host) -> Result<(Open, Feed), AudioError> {
     Open {
       _stream: stream,
       id: device.id().ok().map(|i| i.to_string()),
+      lost,
+    },
+    Feed { consumer, rate },
+  ))
+}
+
+#[cfg(target_os = "macos")]
+fn open_default(host: &cpal::Host) -> Result<(Open, Feed), AudioError> {
+  // Read before the tap opens, so a change during setup is noticed on the next check.
+  let id = default_output_id(host);
+  let (tap, device) = crate::audio::mac_tap::Tap::system(host)?;
+  let config = device
+    .default_input_config()
+    .map_err(|e| AudioError::Open(e.to_string()))?;
+  let (producer, consumer) = rtrb::RingBuffer::<f32>::new(RING);
+  let lost = Arc::new(AtomicBool::new(false));
+  let (stream, rate) = open_stream(&device, config, producer, Arc::new(AtomicU64::new(0)), lost.clone())?;
+  Ok((
+    Open {
+      _stream: stream,
+      _tap: tap,
+      id,
       lost,
     },
     Feed { consumer, rate },
@@ -173,6 +217,9 @@ fn dsp_loop(stop: Arc<AtomicBool>, feeds: mpsc::Receiver<Feed>, outputs: SystemO
     }
     if let (false, Some(rs)) = (raw.is_empty(), resample.as_mut()) {
       last_audio = Instant::now();
+      if raw.iter().any(|s| *s != 0.0) {
+        out.outputs.heard.store(true, Ordering::Relaxed);
+      }
       rs.push(&raw, &mut buf);
       out.drain(&mut buf);
     }
@@ -205,6 +252,9 @@ fn synthetic_loop(stop: Arc<AtomicBool>, samples: Arc<Vec<i16>>, outputs: System
       *s = samples.get(pos + i).map(|v| *v as f32 / 32_768.0).unwrap_or(0.0);
     }
     pos += FRAME;
+    if frame.iter().any(|s| *s != 0.0) {
+      out.outputs.heard.store(true, Ordering::Relaxed);
+    }
     out.frame(&frame);
     if let Some(wait) = Duration::from_millis(out.frames * 10).checked_sub(started.elapsed()) {
       std::thread::sleep(wait);
@@ -288,6 +338,7 @@ mod tests {
       SystemOutputs {
         levels: Arc::new(LevelMeter::default()),
         frame_sinks: vec![Box::new(move |f: &[i16]| sink.lock().unwrap().extend_from_slice(f))],
+        heard: Arc::new(AtomicBool::new(false)),
       },
     )
   }

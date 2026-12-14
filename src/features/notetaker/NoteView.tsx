@@ -11,6 +11,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { bytesLabel, dayLabel, timeLabel } from '@/features/history/format';
 import { useSettings } from '@/features/settings/settings-context';
 import { navigateChoice } from '@/lib/choice-navigation';
+import { IS_MAC } from '@/lib/platform';
 import { transition } from '@/lib/motion';
 import { useToday } from '@/lib/useToday';
 import { cn } from '@/lib/utils';
@@ -314,7 +315,7 @@ export function NoteView({ id, variant, onBack, onGone, onPrev, onNext, onPopOut
   }, [chatOpen, notepad, onBack, onNext, onPrev]);
 
   const header = (
-    <div className={cn('flex h-11 shrink-0 select-none items-center gap-0.5', notepad && 'pl-2')} data-tauri-drag-region={notepad || undefined}>
+    <div className={cn('flex h-11 shrink-0 select-none items-center gap-0.5', notepad && (IS_MAC ? 'pl-[76px]' : 'pl-2'))} data-tauri-drag-region={notepad || undefined}>
       <Tooltip content={notepad ? 'Open in Dictation HUD' : 'All notes'}>
         <IconButton label={notepad ? 'Open in Dictation HUD' : 'Back to all notes'} onClick={onBack}>
           <ArrowLeft strokeWidth={1.8} />

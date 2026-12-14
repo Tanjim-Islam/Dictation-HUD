@@ -123,55 +123,6 @@ fn find_device(host: &cpal::Host, id: Option<&str>) -> Result<cpal::Device, Audi
   host.default_input_device().ok_or(AudioError::NoDevice)
 }
 
-#[cfg(target_os = "macos")]
-struct OutputTap {
-  tap: u32,
-  device: u32,
-}
-
-#[cfg(target_os = "macos")]
-impl OutputTap {
-  fn open(host: &cpal::Host, output: &cpal::Device) -> Result<(Self, cpal::Device), AudioError> {
-    use std::ffi::{c_char, CString};
-    extern "C" {
-      fn dh_open_output_tap(output: *const c_char, aggregate: *const c_char, tap: *mut u32, device: *mut u32) -> i32;
-    }
-    let id = output.id().map_err(|e| AudioError::Open(e.to_string()))?;
-    let output_uid = CString::new(id.id()).map_err(|e| AudioError::Open(e.to_string()))?;
-    let uid = format!("com.r0ju.dictationhud.echo.{}", uuid::Uuid::new_v4());
-    let aggregate_uid = CString::new(uid.as_str()).expect("generated ASCII UID");
-    let (mut tap_id, mut device) = (0, 0);
-    let status = unsafe { dh_open_output_tap(output_uid.as_ptr(), aggregate_uid.as_ptr(), &mut tap_id, &mut device) };
-    if status != 0 {
-      return Err(AudioError::Open(format!("Core Audio playback tap failed ({status})")));
-    }
-    let tap = Self { tap: tap_id, device };
-    let aggregate_id = cpal::DeviceId::new(id.host(), uid);
-    let limit = Instant::now() + Duration::from_millis(500);
-    loop {
-      if let Some(input) = host.device_by_id(&aggregate_id) {
-        return Ok((tap, input));
-      }
-      if Instant::now() >= limit {
-        return Err(AudioError::Open("Core Audio playback tap did not appear".into()));
-      }
-      std::thread::sleep(Duration::from_millis(10));
-    }
-  }
-}
-
-#[cfg(target_os = "macos")]
-impl Drop for OutputTap {
-  fn drop(&mut self) {
-    extern "C" {
-      fn dh_close_output_tap(tap: u32, device: u32);
-    }
-    if self.device != 0 {
-      unsafe { dh_close_output_tap(self.tap, self.device) };
-    }
-  }
-}
-
 fn build_mono_stream<T>(
   device: &cpal::Device,
   config: &cpal::StreamConfig,
@@ -247,7 +198,7 @@ fn start_echo_reference(producer: rtrb::Producer<f32>, rate_tx: std_mpsc::Sender
         .and_then(|out| {
           #[cfg(target_os = "macos")]
           if out.supports_input() {
-            let (tap, input) = OutputTap::open(&host, &out)?;
+            let (tap, input) = super::mac_tap::Tap::output(&host, &out)?;
             let config = input
               .default_input_config()
               .map_err(|e| AudioError::Open(e.to_string()))?;

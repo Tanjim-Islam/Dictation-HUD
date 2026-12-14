@@ -549,6 +549,12 @@
           "markdownDescription": "Enables the meeting_delete command without any pre-configured scope."
         },
         {
+          "description": "Enables the meeting_fix_permission command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-fix-permission",
+          "markdownDescription": "Enables the meeting_fix_permission command without any pre-configured scope."
+        },
+        {
           "description": "Enables the meeting_folder_create command without any pre-configured scope.",
           "type": "string",
           "const": "allow-meeting-folder-create",
@@ -589,6 +595,12 @@
           "type": "string",
           "const": "allow-meeting-messages",
           "markdownDescription": "Enables the meeting_messages command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_permissions command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-permissions",
+          "markdownDescription": "Enables the meeting_permissions command without any pre-configured scope."
         },
         {
           "description": "Enables the meeting_remove_speaker command without any pre-configured scope.",
@@ -1161,6 +1173,12 @@
           "markdownDescription": "Denies the meeting_delete command without any pre-configured scope."
         },
         {
+          "description": "Denies the meeting_fix_permission command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-fix-permission",
+          "markdownDescription": "Denies the meeting_fix_permission command without any pre-configured scope."
+        },
+        {
           "description": "Denies the meeting_folder_create command without any pre-configured scope.",
           "type": "string",
           "const": "deny-meeting-folder-create",
@@ -1201,6 +1219,12 @@
           "type": "string",
           "const": "deny-meeting-messages",
           "markdownDescription": "Denies the meeting_messages command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_permissions command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-permissions",
+          "markdownDescription": "Denies the meeting_permissions command without any pre-configured scope."
         },
         {
           "description": "Denies the meeting_remove_speaker command without any pre-configured scope.",
