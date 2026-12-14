@@ -1,4 +1,4 @@
-//! Provider secrets. Stored only in the OS credential store (Windows Credential Manager via
+//! Provider secrets. Stored only in the OS credential store (macOS Keychain or Windows Credential Manager via
 //! `keyring`). Never in the Tauri Store, SQLite, logs, or command results. There is no
 //! plaintext fallback: if the OS store fails, saving fails.
 
@@ -25,19 +25,29 @@ impl std::fmt::Display for CredentialError {
 /// Minimal secret store interface so logic can be tested without the OS store.
 pub trait SecretStore: Send + Sync {
   fn get(&self, name: &str) -> Option<String>;
+  fn read(&self, name: &str) -> Result<Option<String>, CredentialError> {
+    Ok(self.get(name))
+  }
+  fn read_for_edit(&self, name: &str) -> Result<Option<String>, CredentialError> {
+    self.read(name)
+  }
   fn set(&self, name: &str, secret: &str) -> Result<(), CredentialError>;
   fn delete(&self, name: &str) -> Result<(), CredentialError>;
 }
 
-/// Windows Credential Manager (generic credentials), one entry per secret name.
+/// Native credentials. macOS groups the keys under one Keychain access decision.
 pub struct OsSecretStore {
   service: String,
+  #[cfg(target_os = "macos")]
+  cached_keys: Mutex<Option<HashMap<String, String>>>,
 }
 
 impl OsSecretStore {
   pub fn new(service: impl Into<String>) -> Self {
     Self {
       service: service.into(),
+      #[cfg(target_os = "macos")]
+      cached_keys: Mutex::new(None),
     }
   }
 
@@ -60,9 +70,98 @@ fn error_kind(e: &keyring::Error) -> String {
   }
 }
 
+// An ad hoc signed update can prompt for Keychain access again. Keep all provider keys in
+// one protected login Keychain item so an update does not require a prompt for every key.
+#[cfg(target_os = "macos")]
+impl OsSecretStore {
+  fn mac_keys(&self) -> Result<(keyring::Entry, HashMap<String, String>), CredentialError> {
+    let entry = self.entry("provider-keys")?;
+    let keys = match entry.get_password() {
+      Ok(data) => serde_json::from_str(&data).map_err(|_| CredentialError::Store("invalid key data".into()))?,
+      Err(keyring::Error::NoEntry) => HashMap::new(),
+      Err(e) => return Err(CredentialError::Store(error_kind(&e))),
+    };
+    Ok((entry, keys))
+  }
+  fn update_mac_key(&self, name: &str, value: Option<&str>) -> Result<(), CredentialError> {
+    static WRITER: Mutex<()> = Mutex::new(());
+    let _lock = WRITER.lock().unwrap();
+    let mut cache = self.cached_keys.lock().unwrap_or_else(|e| e.into_inner());
+    *cache = None;
+    let (entry, mut keys) = self.mac_keys()?;
+    if let Some(secret) = value {
+      keys.insert(name.to_owned(), secret.to_owned());
+    } else if keys.remove(name).is_none() {
+      *cache = Some(keys);
+      return Ok(());
+    }
+    if keys.is_empty() {
+      entry
+        .delete_credential()
+        .map_err(|e| CredentialError::Store(error_kind(&e)))?;
+    } else {
+      let data = serde_json::to_string(&keys).map_err(|_| CredentialError::Store("invalid key data".into()))?;
+      entry
+        .set_password(&data)
+        .map_err(|e| CredentialError::Store(error_kind(&e)))?;
+    }
+    let (_, saved) = self.mac_keys()?;
+    if saved.get(name).map(String::as_str) == value {
+      *cache = Some(saved);
+      Ok(())
+    } else {
+      Err(CredentialError::Verify)
+    }
+  }
+}
+
+#[cfg(target_os = "macos")]
 impl SecretStore for OsSecretStore {
   fn get(&self, name: &str) -> Option<String> {
-    self.entry(name).ok()?.get_password().ok().filter(|s| !s.is_empty())
+    self.read(name).ok().flatten()
+  }
+  fn read(&self, name: &str) -> Result<Option<String>, CredentialError> {
+    // One access decision serves the provider pool and its status refreshes for this launch.
+    let mut cache = self.cached_keys.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.is_none() {
+      *cache = Some(self.mac_keys()?.1);
+    }
+    Ok(
+      cache
+        .as_ref()
+        .and_then(|keys| keys.get(name))
+        .filter(|v| !v.is_empty())
+        .cloned(),
+    )
+  }
+  fn read_for_edit(&self, name: &str) -> Result<Option<String>, CredentialError> {
+    // Reconcile external Keychain edits before deciding whether a write is needed.
+    let mut cache = self.cached_keys.lock().unwrap_or_else(|e| e.into_inner());
+    *cache = None;
+    let (_, keys) = self.mac_keys()?;
+    let value = keys.get(name).filter(|v| !v.is_empty()).cloned();
+    *cache = Some(keys);
+    Ok(value)
+  }
+  fn set(&self, name: &str, secret: &str) -> Result<(), CredentialError> {
+    self.update_mac_key(name, Some(secret))
+  }
+  fn delete(&self, name: &str) -> Result<(), CredentialError> {
+    self.update_mac_key(name, None)
+  }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl SecretStore for OsSecretStore {
+  fn get(&self, name: &str) -> Option<String> {
+    self.read(name).ok().flatten()
+  }
+  fn read(&self, name: &str) -> Result<Option<String>, CredentialError> {
+    match self.entry(name)?.get_password() {
+      Ok(s) => Ok(Some(s).filter(|s| !s.is_empty())),
+      Err(keyring::Error::NoEntry) => Ok(None),
+      Err(e) => Err(CredentialError::Store(error_kind(&e))),
+    }
   }
 
   fn set(&self, name: &str, secret: &str) -> Result<(), CredentialError> {
@@ -179,10 +278,22 @@ mod tests {
     assert!(!e.contains("abc"));
   }
 
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn explicit_edit_refreshes_the_launch_cache_after_an_external_keychain_removal() {
+    let service = format!("{SERVICE}.test-{}", uuid::Uuid::new_v4());
+    let app = OsSecretStore::new(&service);
+    app.set("fixture", "test-only").unwrap();
+    assert!(app.get("fixture").is_some());
+    OsSecretStore::new(&service).delete("fixture").unwrap();
+    assert_eq!(app.read_for_edit("fixture").unwrap(), None);
+    assert_eq!(app.get("fixture"), None);
+  }
+
   /// Exercises the real Windows Credential Manager with an isolated test service name and
   /// removes the entry afterwards.
   #[test]
-  #[cfg(target_os = "windows")]
+  #[cfg(any(windows, target_os = "macos"))]
   fn os_store_round_trip() {
     let store = OsSecretStore::new(format!("{SERVICE}.test-{}", uuid::Uuid::new_v4()));
     store.set("probe", "value-1").unwrap();

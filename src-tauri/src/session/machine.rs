@@ -56,6 +56,7 @@ pub enum EngineError {
   RateLimited,
   Network,
   Microphone,
+  MicrophonePermission,
   Provider(String),
   Lost,
   Incomplete,
@@ -70,6 +71,7 @@ impl EngineError {
       EngineError::RateLimited => "rate_limited".into(),
       EngineError::Network => "network".into(),
       EngineError::Microphone => "microphone".into(),
+      EngineError::MicrophonePermission => "microphone_permission".into(),
       EngineError::Provider(kind) => format!("provider:{kind}"),
       EngineError::Lost => "engine_lost".into(),
       EngineError::Incomplete => "incomplete".into(),
@@ -83,6 +85,9 @@ impl EngineError {
       EngineError::RateLimited => "Speech provider is rate limiting requests".into(),
       EngineError::Network => "Could not reach the speech provider".into(),
       EngineError::Microphone => "Microphone unavailable".into(),
+      EngineError::MicrophonePermission => {
+        "Allow microphone access in Privacy & Security, then start dictation again.".into()
+      }
       EngineError::Provider(kind) => format!("Speech provider error ({kind})"),
       EngineError::Lost => "Dictation engine stopped unexpectedly".into(),
       EngineError::Incomplete => "Dictation is incomplete. Recover it from the recording in History.".into(),

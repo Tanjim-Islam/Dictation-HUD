@@ -515,7 +515,14 @@ pub async fn endpoint(app: &AppHandle) -> Result<Endpoint, ChatError> {
     let url = connection
       .endpoint(crate::custom::Operation::Refinement)
       .map_err(|_| ChatError::NotConfigured)?;
-    let key = connection.key(crate::custom::Operation::Refinement, services.secrets.as_ref());
+    // A key that cannot be read (a locked or refused Keychain) is never replaced by anything
+    // else; the request is not sent.
+    let key = connection
+      .key(crate::custom::Operation::Refinement, services.secrets.as_ref())
+      .map_err(|_| {
+        tracing::warn!("custom chat key could not be read");
+        ChatError::MissingKey
+      })?;
     return Ok(Endpoint {
       provider,
       url: url.to_string(),

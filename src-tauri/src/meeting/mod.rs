@@ -5,6 +5,7 @@
 
 pub mod commands;
 pub mod llm;
+pub mod permissions;
 pub mod pipeline;
 pub mod prompts;
 pub mod recorder;
@@ -13,3 +14,5 @@ pub mod store;
 pub mod system;
 pub mod vad;
 pub mod window;
+#[cfg(target_os = "macos")]
+pub mod window_mac;

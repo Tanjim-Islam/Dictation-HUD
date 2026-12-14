@@ -63,49 +63,53 @@ fn user_env(_key: &str) -> Option<String> {
 
 fn path_dirs(p: &dyn Probe) -> Vec<PathBuf> {
   p.env("PATH")
-    .map(|v| {
-      v.split(';')
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
+    .map(|path| {
+      std::env::split_paths(&path)
+        .filter(|d| !d.as_os_str().is_empty())
         .collect()
     })
     .unwrap_or_default()
 }
 
-fn home(p: &dyn Probe) -> Option<PathBuf> {
-  p.env("USERPROFILE").map(PathBuf::from)
+pub(super) fn home(p: &dyn Probe) -> Option<PathBuf> {
+  p.env(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+    .map(PathBuf::from)
 }
 
-/// The command-line tool that can start the server: `ollama.exe` or `lms.exe`.
 pub fn find_cli(app: LocalApp, p: &dyn Probe) -> Option<PathBuf> {
-  let mut candidates = Vec::new();
+  let name = format!(
+    "{}{}",
+    if app == LocalApp::Ollama { "ollama" } else { "lms" },
+    std::env::consts::EXE_SUFFIX
+  );
+  let mut dirs = Vec::new();
   match app {
     LocalApp::Ollama => {
-      if let Some(local) = p.env("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(local).join(r"Programs\Ollama\ollama.exe"));
-      }
-      candidates.extend(path_dirs(p).into_iter().map(|d| d.join("ollama.exe")));
+      #[cfg(windows)]
+      dirs.extend(p.env("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs/Ollama")));
+      #[cfg(target_os = "macos")]
+      dirs.push(PathBuf::from("/Applications/Ollama.app/Contents/Resources"));
     }
-    LocalApp::LmStudio => {
-      if let Some(h) = home(p) {
-        candidates.push(h.join(r".lmstudio\bin\lms.exe"));
-      }
-      candidates.extend(path_dirs(p).into_iter().map(|d| d.join("lms.exe")));
-    }
+    LocalApp::LmStudio => dirs.extend(home(p).map(|h| h.join(".lmstudio/bin"))),
   }
-  candidates.into_iter().find(|c| p.exists(c))
+  dirs.extend(path_dirs(p));
+  #[cfg(target_os = "macos")]
+  dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+  dirs.into_iter().map(|d| d.join(&name)).find(|c| p.exists(c))
 }
 
-/// LM Studio records where its app lives; used when the CLI has not been set up yet.
 fn lmstudio_gui(p: &dyn Probe) -> Option<PathBuf> {
   let h = home(p)?;
   let recorded = p
-    .read(&h.join(r".lmstudio\.internal\app-install-location.json"))
+    .read(&h.join(".lmstudio/.internal/app-install-location.json"))
     .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
     .and_then(|v| v["path"].as_str().map(PathBuf::from));
-  let default = p
-    .env("LOCALAPPDATA")
-    .map(|l| PathBuf::from(l).join(r"Programs\LM Studio\LM Studio.exe"));
+  let default = if cfg!(target_os = "macos") {
+    Some(PathBuf::from("/Applications/LM Studio.app"))
+  } else {
+    p.env("LOCALAPPDATA")
+      .map(|l| PathBuf::from(l).join("Programs/LM Studio/LM Studio.exe"))
+  };
   [recorded, default].into_iter().flatten().find(|c| p.exists(c))
 }
 
@@ -164,7 +168,7 @@ pub fn endpoint(app: LocalApp, p: &dyn Probe) -> Result<Endpoint, EndpointError>
     },
     LocalApp::LmStudio => {
       let port = home(p)
-        .and_then(|h| p.read(&h.join(r".lmstudio\.internal\http-server-config.json")))
+        .and_then(|h| p.read(&h.join(".lmstudio/.internal/http-server-config.json")))
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v["port"].as_u64())
         .and_then(|n| u16::try_from(n).ok())
@@ -201,7 +205,8 @@ mod tests {
   fn probe() -> FakeProbe {
     let mut p = FakeProbe::default();
     p.env.insert("LOCALAPPDATA".into(), r"C:\Users\u\AppData\Local".into());
-    p.env.insert("USERPROFILE".into(), r"C:\Users\u".into());
+    p.env
+      .insert(if cfg!(windows) { "USERPROFILE" } else { "HOME" }.into(), "user".into());
     p
   }
 
@@ -240,7 +245,7 @@ mod tests {
     let mut p = probe();
     assert_eq!(endpoint(LocalApp::LmStudio, &p).unwrap().base, "http://127.0.0.1:1234");
     p.contents.insert(
-      PathBuf::from(r"C:\Users\u\.lmstudio\.internal\http-server-config.json"),
+      PathBuf::from("user/.lmstudio/.internal/http-server-config.json"),
       r#"{"port": 4321, "networkInterface": "127.0.0.1"}"#.into(),
     );
     assert_eq!(endpoint(LocalApp::LmStudio, &p).unwrap().base, "http://127.0.0.1:4321");
@@ -251,19 +256,12 @@ mod tests {
     let mut p = probe();
     assert_eq!(find_cli(LocalApp::Ollama, &p), None);
     assert!(!installed(LocalApp::Ollama, &p));
-    p.env.insert("PATH".into(), r"C:\tools;C:\bin".into());
-    p.files.insert(PathBuf::from(r"C:\bin\ollama.exe"));
-    assert_eq!(
-      find_cli(LocalApp::Ollama, &p),
-      Some(PathBuf::from(r"C:\bin\ollama.exe"))
-    );
+    p.env.insert("PATH".into(), "bin".into());
+    let cli = PathBuf::from("bin").join(format!("ollama{}", std::env::consts::EXE_SUFFIX));
+    p.files.insert(cli.clone());
+    assert_eq!(find_cli(LocalApp::Ollama, &p), Some(cli));
     p.files
-      .insert(PathBuf::from(r"C:\Users\u\AppData\Local\Programs\Ollama\ollama.exe"));
-    assert_eq!(
-      find_cli(LocalApp::Ollama, &p),
-      Some(PathBuf::from(r"C:\Users\u\AppData\Local\Programs\Ollama\ollama.exe"))
-    );
-    p.files.insert(PathBuf::from(r"C:\Users\u\.lmstudio\bin\lms.exe"));
+      .insert(PathBuf::from("user/.lmstudio/bin").join(format!("lms{}", std::env::consts::EXE_SUFFIX)));
     assert!(installed(LocalApp::LmStudio, &p));
   }
 
@@ -272,7 +270,7 @@ mod tests {
     let mut p = probe();
     let gui = r"D:\Apps\LM Studio\LM Studio.exe";
     p.contents.insert(
-      PathBuf::from(r"C:\Users\u\.lmstudio\.internal\app-install-location.json"),
+      PathBuf::from("user/.lmstudio/.internal/app-install-location.json"),
       format!(r#"{{"path":{}}}"#, serde_json::to_string(gui).unwrap()),
     );
     p.files.insert(PathBuf::from(gui));

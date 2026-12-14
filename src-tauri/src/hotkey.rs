@@ -1,5 +1,6 @@
 //! Global dictation shortcut, registered and handled in Rust.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,7 @@ use crate::session::{Input, SessionHandle, Trigger};
 
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+Alt+H";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShortcutAction {
   Dictate,
@@ -48,13 +49,10 @@ pub struct Bindings(Mutex<Vec<(ShortcutAction, Shortcut, String)>>);
 /// A press counts only after this much quiet since the previous press (accepted or not), so
 /// a burst of presses acts once.
 const PRESS_GUARD: Duration = Duration::from_millis(400);
-static LAST_PRESS: Mutex<Option<Instant>> = Mutex::new(None);
-
-fn accept_press(now: Instant) -> bool {
-  let mut last = LAST_PRESS.lock().unwrap();
-  let accept = last.is_none_or(|prev| now.saturating_duration_since(prev) >= PRESS_GUARD);
-  *last = Some(now);
-  accept
+fn accept_press(presses: &mut HashMap<ShortcutAction, Instant>, action: ShortcutAction, now: Instant) -> bool {
+  presses
+    .insert(action, now)
+    .is_none_or(|prev| now.saturating_duration_since(prev) >= PRESS_GUARD)
 }
 
 /// The shortcut swallows its main key, so the focused app sees Alt (or Win) pressed and
@@ -89,15 +87,16 @@ fn mask_modifier_release() {
 fn mask_modifier_release() {}
 
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+  let presses = Mutex::new(HashMap::new());
   tauri_plugin_global_shortcut::Builder::new()
-    .with_handler(|app, shortcut, event| {
+    .with_handler(move |app, shortcut, event| {
       use tauri_plugin_global_shortcut::Modifiers;
       tracing::debug!(state = ?event.state(), mods = ?shortcut.mods, "shortcut event");
       if event.state() == ShortcutState::Pressed && shortcut.mods.intersects(Modifiers::ALT | Modifiers::SUPER) {
         mask_modifier_release();
       }
       // The OS reports both press and release; only a press is an intent.
-      if event.state() == ShortcutState::Pressed && accept_press(Instant::now()) {
+      if event.state() == ShortcutState::Pressed {
         let action = app.try_state::<Bindings>().and_then(|b| {
           b.0
             .lock()
@@ -106,6 +105,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             .find(|(_, s, _)| s.id() == shortcut.id())
             .map(|b| b.0)
         });
+        let action = action.filter(|a| accept_press(&mut presses.lock().unwrap(), *a, Instant::now()));
         match action {
           Some(ShortcutAction::Dictate) => {
             if let Some(session) = app.try_state::<SessionHandle>() {
@@ -258,13 +258,25 @@ mod tests {
 
   #[test]
   fn press_guard_drops_chatter() {
-    let t0 = Instant::now() + Duration::from_secs(3600);
-    assert!(accept_press(t0));
-    assert!(!accept_press(t0 + Duration::from_millis(250)));
+    let t0 = Instant::now();
+    let mut presses = HashMap::new();
+    let mut dictate = |now| accept_press(&mut presses, ShortcutAction::Dictate, now);
+    assert!(dictate(t0));
+    assert!(!dictate(t0 + Duration::from_millis(250)));
     assert!(
-      !accept_press(t0 + Duration::from_millis(500)),
+      !dictate(t0 + Duration::from_millis(500)),
       "burst keeps resetting the guard"
     );
-    assert!(accept_press(t0 + Duration::from_millis(950)));
+    assert!(dictate(t0 + Duration::from_millis(950)));
+    assert!(accept_press(
+      &mut presses,
+      ShortcutAction::PasteLast,
+      t0 + Duration::from_millis(951)
+    ));
+    assert!(accept_press(
+      &mut presses,
+      ShortcutAction::PasteBeforeAi,
+      t0 + Duration::from_millis(952)
+    ));
   }
 }

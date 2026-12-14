@@ -102,6 +102,23 @@ fn retry_is_an_immutable_candidate_until_selected_and_can_be_reverted() {
     Some("Retry formatted.")
   );
   db.choose_version("one", original).unwrap();
+  // An old AI task can return after the user has recovered or selected another version.
+  assert!(!db
+    .save_processing(
+      "one",
+      &Processing {
+        raw_text: "late",
+        formatted_text: "Late.",
+        final_text: "Stale.",
+        ..Default::default()
+      }
+    )
+    .unwrap());
+  assert_eq!(db.selected_version("one").unwrap(), Some(original));
+  assert_eq!(
+    db.session("one").unwrap().unwrap().delivery_status.as_deref(),
+    Some("copied")
+  );
   assert_eq!(db.versions("one").unwrap().len(), 2);
   assert_eq!(db.last_text(TextVariant::Final).unwrap().as_deref(), Some("Old final."));
   start(&db, "other");
@@ -265,6 +282,46 @@ fn recovering_an_interrupted_draft_chunk_appends_without_replacing_earlier_parts
   let id = db.selected_version("one").unwrap().unwrap();
   db.choose_version("one", id).unwrap();
   assert_eq!(db.draft(&d.id).unwrap().recordings, 1);
+}
+
+#[test]
+fn full_draft_recovery_preserves_the_failure_until_the_text_fits() {
+  let db = Db::open_in_memory().unwrap();
+  let draft = db.create_draft().unwrap();
+  let full = db.edit_draft(&draft.id, draft.revision, &"x".repeat(200_000)).unwrap();
+  start(&db, "full");
+  processed(&db, "full", "hello", "Hello.", "Hello.");
+  assert!(db.append_draft_session("full").is_err());
+  db.finalize(
+    "full",
+    &Outcome {
+      status: "completed",
+      failure: None,
+      delivery: Some("failed"),
+      delivery_reason: None,
+      duration_ms: Some(1000),
+    },
+  )
+  .unwrap();
+  assert!(db
+    .recover_draft_delivery("full", "Hello.")
+    .unwrap_err()
+    .contains("Shorten"));
+  assert_eq!(
+    db.session("full").unwrap().unwrap().delivery_status.as_deref(),
+    Some("failed")
+  );
+  db.edit_draft(&draft.id, full.revision, "First").unwrap();
+  for _ in 0..2 {
+    assert!(db.recover_draft_delivery("full", "Hello.").unwrap());
+  }
+  let saved = db.draft(&draft.id).unwrap();
+  assert_eq!(saved.text, "First\n\nHello.");
+  assert_eq!(saved.recordings, 1);
+  assert_eq!(
+    db.session("full").unwrap().unwrap().delivery_status.as_deref(),
+    Some("draft")
+  );
 }
 
 #[test]

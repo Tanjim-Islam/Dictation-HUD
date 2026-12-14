@@ -45,7 +45,7 @@ impl SttAdapter for CustomSpeech {
 
   fn spawn(&self, ctx: StreamCtx) {
     let config = self.config.clone();
-    let key = config.key(Operation::Speech, self.secrets.as_ref());
+    let secrets = self.secrets.clone();
     let url = config
       .endpoint(Operation::Speech)
       .map_err(|e| ProviderError::Protocol(e.into()));
@@ -56,7 +56,11 @@ impl SttAdapter for CustomSpeech {
         "The speech model changed. Start the recording again.".into(),
       ))
     };
-    spawn_batch(ctx, url, key);
+    spawn_batch(ctx, url, move || {
+      config
+        .key(Operation::Speech, secrets.as_ref())
+        .map_err(ProviderError::Protocol)
+    });
   }
 }
 
@@ -71,13 +75,17 @@ pub(super) fn batch_languages() -> Vec<String> {
   codes.into_iter().map(String::from).collect()
 }
 
-pub(super) fn spawn_batch(mut ctx: StreamCtx, url: Result<url::Url, ProviderError>, key: Option<String>) {
+pub(super) fn spawn_batch(
+  mut ctx: StreamCtx,
+  url: Result<url::Url, ProviderError>,
+  key: impl FnOnce() -> Result<Option<String>, ProviderError> + Send + 'static,
+) {
   tauri::async_runtime::spawn(async move {
     let cancellation = ctx.cancel.clone();
     let result = tokio::select! {
       biased;
       _ = cancellation.cancelled() => return,
-      result = async {transcribe(&mut ctx, url?, key).await} => result,
+      result = async {transcribe(&mut ctx, url?, key()?).await} => result,
     };
     match result {
       Ok(text) => {

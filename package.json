@@ -7,6 +7,7 @@
     "dev": "tauri dev",
     "dev:frontend": "vite",
     "build": "tauri build",
+    "package:mac": "bash scripts/package-macos.sh",
     "build:frontend": "vite build",
     "dev:asr": "node scripts/build-asr-helper.mjs debug",
     "build:asr": "node scripts/build-asr-helper.mjs release",

@@ -94,6 +94,8 @@ pub struct TakeShared {
   pub mic_speaking: Arc<AtomicBool>,
   pub system_speaking: Arc<AtomicBool>,
   pub mic_lost: Arc<AtomicBool>,
+  /// The system channel has carried sound at least once this take.
+  pub system_heard: Arc<AtomicBool>,
   /// Utterances waiting for live text.
   pub pending: Arc<AtomicUsize>,
 }
@@ -650,6 +652,7 @@ impl Take {
       SystemOutputs {
         levels: shared.system_levels.clone(),
         frame_sinks: system_sinks,
+        heard: shared.system_heard.clone(),
       },
     )
     .map_err(|e| {

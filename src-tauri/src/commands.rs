@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as _;
 
 use tokio_util::sync::CancellationToken;
@@ -141,17 +141,35 @@ pub async fn providers_overview(
   app: AppHandle,
   services: State<'_, Services>,
   refresh_transcription_models: Option<bool>,
+  catalog_only: Option<bool>,
 ) -> Result<ProvidersOverview, String> {
   let speech_catalog_error = match refresh_transcription_models {
     Some(force) => services.openrouter_speech.refresh(&app, force).await.err(),
     None => None,
   };
-  let settings = settings::load(&app);
+  tauri::async_runtime::spawn_blocking(move || {
+    build_providers_overview(&app, catalog_only.unwrap_or(false), speech_catalog_error)
+  })
+  .await
+  .map_err(|_| "Could not load the provider catalog.".to_owned())
+}
+
+// The user can leave a macOS Keychain sheet open indefinitely. Return public
+// provider metadata separately so that model and language settings remain usable.
+fn build_providers_overview(
+  app: &AppHandle,
+  catalog_only: bool,
+  speech_catalog_error: Option<String>,
+) -> ProvidersOverview {
+  let services = app.state::<Services>();
+  let settings = settings::load(app);
   let custom_source = |operation: Operation| {
-    if operation
+    if catalog_only {
+      KeySource::Pending
+    } else if operation
       .config(&settings)
       .key(operation, services.secrets.as_ref())
-      .is_some()
+      .is_ok_and(|key| key.is_some())
     {
       KeySource::Saved
     } else {
@@ -166,6 +184,7 @@ pub async fn providers_overview(
     .map(|a| {
       let descriptor = a.descriptor();
       let key_source = match descriptor.id.as_str() {
+        "deepgram" | "elevenlabs" | "openrouter" if catalog_only => KeySource::Pending,
         "custom" => custom_source(Operation::Speech),
         "openrouter" => services.key_source(names::OPENROUTER, "OPENROUTER_API_KEY"),
         "deepgram" => services.key_source(names::DEEPGRAM, "DEEPGRAM_API_KEY"),
@@ -182,7 +201,7 @@ pub async fn providers_overview(
         _ => KeySource::None,
       };
       SttProviderView {
-        configured: a.configured(),
+        configured: (!catalog_only || matches!(descriptor.id.as_str(), "local" | "custom")) && a.configured(),
         remote_model_setting: a.remote_model_setting(),
         key_source,
         descriptor,
@@ -213,11 +232,15 @@ pub async fn providers_overview(
         installed: true,
       },
       None => {
-        let key_source = services.key_source(p.secret, p.env);
+        let key_source = if catalog_only {
+          KeySource::Pending
+        } else {
+          services.key_source(p.secret, p.env)
+        };
         RefineProviderView {
           id: p.id,
           name: p.name,
-          configured: key_source != KeySource::None,
+          configured: matches!(key_source, KeySource::Saved | KeySource::DevEnv),
           key_source,
           local: false,
           installed: true,
@@ -225,11 +248,11 @@ pub async fn providers_overview(
       }
     })
     .collect();
-  Ok(ProvidersOverview {
+  ProvidersOverview {
     stt,
     refine,
     speech_catalog_error,
-  })
+  }
 }
 
 fn secret_name(provider: &str) -> Result<&'static str, String> {
@@ -321,7 +344,7 @@ pub async fn test_provider(
       let s = settings::load(&app);
       let config = op.config(&s);
       config.endpoint(op)?;
-      let key = config.key(op, services.secrets.as_ref());
+      let key = config.key(op, services.secrets.as_ref())?;
       let outcome = match op {
         Operation::Speech => crate::providers::custom::test_connection(config, key)
           .await

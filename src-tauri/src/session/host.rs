@@ -1,5 +1,7 @@
 //! Side effects of the session machine, executed by the actor.
 
+use std::time::Duration;
+
 use super::actor::SessionHandle;
 use super::machine::{Outcome, SessionId, Snapshot, Trigger};
 
@@ -11,6 +13,9 @@ pub trait Host: Send + Sync + 'static {
   fn segment(&self, _id: SessionId, _text: &str) {}
   fn start_engine(&self, id: SessionId, session: &SessionHandle);
   fn finish_engine(&self, id: SessionId);
+  fn finalize_timeout(&self, _id: SessionId, default: Duration) -> Duration {
+    default
+  }
   fn cancel_engine(&self, id: SessionId);
   /// Runs formatting/refinement off the actor and reports `Input::Processed`.
   fn process(&self, id: SessionId, transcript: String, session: &SessionHandle);

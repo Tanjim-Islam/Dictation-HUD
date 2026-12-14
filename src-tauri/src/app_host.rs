@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -169,12 +170,16 @@ impl Host for TauriHost {
     let s = settings::load(&self.app);
     let sid = id.to_string();
     // Capture the destination before anything else can take focus.
+    #[cfg(target_os = "macos")]
+    if s.auto_paste || s.context_awareness {
+      target::request_access();
+    }
     let target = target::capture();
     // Bind delivery to the original control before accepting any later session action.
     // Context is optional and may be read after capture starts. Revalidate its source.
     if let Some(t) = target.as_ref().filter(|t| t.kind == target::TargetKind::App) {
       let focus = (target::foreground_relative_to(t) == target::Foreground::Target)
-        .then(target::focus_identity)
+        .then(|| target::start_focus(t))
         .flatten();
       tracing::debug!(session=%id, known=focus.as_ref().is_some_and(|f| !f.runtime_id.is_empty()), "start field captured");
       self.extras.lock().unwrap().insert(
@@ -191,7 +196,8 @@ impl Host for TauriHost {
         std::thread::spawn(move || {
           let tab = target::selected_tab(hwnd);
           let context = if want_context && target::cursor_field_matches(&original.runtime_id) {
-            target::text_before_caret(CONTEXT_CHARS).filter(|_| target::cursor_field_matches(&original.runtime_id))
+            target::context_before_caret(hwnd, &original, CONTEXT_CHARS)
+              .filter(|_| target::cursor_field_matches(&original.runtime_id))
           } else {
             None
           };
@@ -311,6 +317,16 @@ impl Host for TauriHost {
     self.with_engine(id, |h| h.finish());
   }
 
+  fn finalize_timeout(&self, id: SessionId, default: Duration) -> Duration {
+    self
+      .engine
+      .lock()
+      .unwrap()
+      .as_ref()
+      .filter(|h| h.session_id == id)
+      .map_or(default, |h| h.finalize_timeout(default))
+  }
+
   fn cancel_engine(&self, id: SessionId) {
     self.with_engine(id, |h| h.cancel());
   }
@@ -345,7 +361,6 @@ impl Host for TauriHost {
         Some(o) => {
           // Persist every stage before delivery starts.
           let db = app.state::<Db>();
-          db_warn("count_uses", db.count_uses(&o.corrections, &o.snippets));
           let saved = db_warn(
             "save_processing",
             db.save_processing(
@@ -359,10 +374,12 @@ impl Host for TauriHost {
                 refine_status: o.refine_status,
               },
             ),
-          )
-          .is_some();
-          let _ = app.emit(crate::drafts::DRAFT_EVENT, ());
-          if saved {
+          );
+          if saved == Some(false) {
+            return; // The session ended while refinement was running.
+          }
+          if saved.is_some() {
+            db_warn("count_uses", db.count_uses(&o.corrections, &o.snippets));
             Processed::Text(o.final_text.clone())
           } else {
             flowbar::notice(
@@ -637,7 +654,7 @@ pub async fn process_text_with(
     s.custom_refinement
       .key(crate::custom::Operation::Refinement, services.secrets.as_ref())
   } else {
-    services.refine_key(p)
+    Ok(services.refine_key(p))
   };
   let req = refine::Request {
     text: &prepared.text,
@@ -651,7 +668,10 @@ pub async fn process_text_with(
       (false, false) => refine::LIVE_TIMEOUT,
     },
   };
-  let result = refine::refine(p, key, &model, &req, Some(&s.custom_refinement)).await;
+  let result = match key {
+    Ok(key) => refine::refine(p, key, &model, &req, Some(&s.custom_refinement)).await,
+    Err(_) => Err(refine::RefineError::NotConfigured),
+  };
   let refine_error = result.as_ref().err().map(ToString::to_string);
   let (final_text, refine_status) = refine::finish(result, &prepared.expansions, &formatted);
   Some(ProcessOutput {

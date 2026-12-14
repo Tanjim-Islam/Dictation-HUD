@@ -141,6 +141,23 @@ mod tests {
   use super::*;
 
   #[test]
+  fn import_keeps_terms_after_blank_lines_and_across_batches() {
+    let db = Db::open_in_memory().unwrap();
+    for batch in 0..4 {
+      let mut input = "\n".repeat(2000);
+      for i in 0..500 {
+        input.push_str(&format!("Term {}\n", batch * 500 + i));
+      }
+      input.push_str("# comment\nTerm 0\n->\n");
+      assert_eq!(
+        db.import_terms(input.lines().filter_map(parse_import_line)).unwrap(),
+        (500, 2)
+      );
+    }
+    assert_eq!(db.terms().unwrap().len(), 2000);
+  }
+
+  #[test]
   fn import_lines() {
     assert_eq!(parse_import_line("  WACV "), Some(("WACV".into(), None)));
     assert_eq!(

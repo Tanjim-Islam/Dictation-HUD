@@ -62,6 +62,7 @@ fn transcription_models(catalog: Catalog) -> Vec<Entry> {
 
 pub struct OpenRouterSpeech {
   key: KeySource,
+  transcriptions: url::Url,
   models: RwLock<Vec<Entry>>,
   refreshed: tokio::sync::Mutex<Option<Instant>>,
 }
@@ -75,6 +76,7 @@ impl OpenRouterSpeech {
       .unwrap_or_default();
     Self {
       key,
+      transcriptions: url::Url::parse(TRANSCRIPTIONS).expect("static OpenRouter URL"),
       models: RwLock::new(models),
       refreshed: Default::default(),
     }
@@ -169,9 +171,9 @@ impl SttAdapter for OpenRouterSpeech {
     } else if !self.has_model(&ctx.options.model) {
       Err(ProviderError::Unsupported("OpenRouter transcription model".into()))
     } else {
-      Ok(url::Url::parse(TRANSCRIPTIONS).expect("static OpenRouter URL"))
+      Ok(self.transcriptions.clone())
     };
-    spawn_batch(ctx, endpoint, key);
+    spawn_batch(ctx, endpoint, move || Ok(key));
   }
 }
 
@@ -193,11 +195,71 @@ mod tests {
     assert_eq!(models[0].id, "test/stt");
     let provider = OpenRouterSpeech {
       key: std::sync::Arc::new(|| None),
+      transcriptions: url::Url::parse(TRANSCRIPTIONS).unwrap(),
       models: RwLock::new(models),
       refreshed: Default::default(),
     };
     assert!(!provider.configured());
     assert!(provider.resolve("test/chat", "en", vec![]).is_err());
     assert_eq!(provider.resolve("test/stt", "multi", vec![]).unwrap().model, "test/stt");
+  }
+
+  #[tokio::test]
+  async fn replay_posts_audio_to_the_transcription_endpoint_with_the_shared_key() {
+    use super::super::replay::{transcribe, Pace};
+    use std::sync::Arc;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut url = url::Url::parse(TRANSCRIPTIONS).unwrap();
+    url.set_scheme("http").unwrap();
+    url.set_host(Some("127.0.0.1")).unwrap();
+    url.set_port(Some(listener.local_addr().unwrap().port())).unwrap();
+    let provider = Arc::new(OpenRouterSpeech {
+      key: Arc::new(|| Some("local-fixture-key".to_owned())),
+      transcriptions: url,
+      models: RwLock::new(vec![Entry {
+        id: PREFERRED.into(),
+        name: "Scribe v2".into(),
+      }]),
+      refreshed: Default::default(),
+    });
+    let response = tokio::spawn(async move {
+      let (socket, _) = listener.accept().await.unwrap();
+      let mut input = BufReader::new(socket);
+      let mut line = String::new();
+      input.read_line(&mut line).await.unwrap();
+      assert_eq!(line.trim(), "POST /api/v1/audio/transcriptions HTTP/1.1");
+      let mut headers = String::new();
+      loop {
+        line.clear();
+        assert!(input.read_line(&mut line).await.unwrap() > 0);
+        if line == "\r\n" {
+          break;
+        }
+        headers.push_str(&line.to_ascii_lowercase());
+      }
+      assert!(headers.contains("authorization: bearer local-fixture-key"));
+      let len: usize = headers
+        .lines()
+        .find_map(|l| l.strip_prefix("content-length: "))
+        .unwrap()
+        .parse()
+        .unwrap();
+      let mut body = vec![0; len];
+      input.read_exact(&mut body).await.unwrap();
+      let body = String::from_utf8_lossy(&body);
+      assert!(body.contains(PREFERRED) && body.contains("RIFF") && body.contains("\r\n\r\nbn\r\n"));
+      input
+        .get_mut()
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 19\r\nConnection: close\r\n\r\n{\"text\":\"fixture!\"}")
+        .await
+        .unwrap();
+    });
+    let options = provider.resolve(PREFERRED, "bn", vec![]).unwrap();
+    let text = transcribe(provider, options, &[2048; 1600], Pace::default(), Default::default())
+      .await
+      .unwrap();
+    assert_eq!(text, "fixture!");
+    response.await.unwrap();
   }
 }

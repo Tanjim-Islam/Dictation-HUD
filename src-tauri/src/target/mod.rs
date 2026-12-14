@@ -1,10 +1,13 @@
 //! The window dictation is meant for.
 //!
 //! A [`Target`] is captured when a session starts and revalidated at delivery so text never
-//! goes to whatever window happens to be in front later. Platform code lives in `windows.rs`;
-//! other platforms get conservative stubs (no target, so delivery copies to the clipboard).
+//! goes to whichever window happens to be in front later. Windows uses UI Automation and macOS uses Accessibility.
 
 pub mod focus;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::*;
 #[cfg(windows)]
 mod uia;
 #[cfg(windows)]
@@ -18,7 +21,7 @@ pub use uia::{
 
 use serde::Serialize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetKind {
   /// An ordinary application window.
@@ -29,7 +32,7 @@ pub enum TargetKind {
   OwnApp,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, Serialize)]
 pub struct Target {
   /// Top-level window handle (as an integer, for logging and comparison).
   pub hwnd: isize,
@@ -104,7 +107,7 @@ pub use self::windows::{
   activate, capture, foreground_relative_to, last_app_target, start_foreground_tracker, validate, window_center,
 };
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 mod stubs {
   use super::*;
   pub fn capture() -> Option<Target> {
@@ -141,7 +144,7 @@ mod stubs {
   pub fn focused_text(_: usize) -> Option<(Vec<i32>, String)> {
     None
   }
-  pub fn cursor_context() -> Option<crate::insertion::CursorContext> {
+  pub fn cursor_context(_: &super::Target) -> Option<crate::insertion::CursorContext> {
     None
   }
   pub fn cursor_field_matches(_: &[i32]) -> bool {
@@ -149,8 +152,18 @@ mod stubs {
   }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub use stubs::*;
+
+#[cfg(not(target_os = "macos"))]
+pub fn start_focus(_: &Target) -> Option<FocusSnapshot> {
+  focus_identity()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn context_before_caret(_: isize, _: &FocusSnapshot, max: usize) -> Option<String> {
+  text_before_caret(max)
+}
 
 #[cfg(test)]
 mod tests {

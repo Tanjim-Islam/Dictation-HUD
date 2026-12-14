@@ -261,6 +261,12 @@
           "markdownDescription": "Enables the drafts_list command without any pre-configured scope."
         },
         {
+          "description": "Enables the drag_main_toolbar command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-drag-main-toolbar",
+          "markdownDescription": "Enables the drag_main_toolbar command without any pre-configured scope."
+        },
+        {
           "description": "Enables the elevenlabs_pool_add command without any pre-configured scope.",
           "type": "string",
           "const": "allow-elevenlabs-pool-add",
@@ -543,6 +549,12 @@
           "markdownDescription": "Enables the meeting_delete command without any pre-configured scope."
         },
         {
+          "description": "Enables the meeting_fix_permission command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-fix-permission",
+          "markdownDescription": "Enables the meeting_fix_permission command without any pre-configured scope."
+        },
+        {
           "description": "Enables the meeting_folder_create command without any pre-configured scope.",
           "type": "string",
           "const": "allow-meeting-folder-create",
@@ -583,6 +595,12 @@
           "type": "string",
           "const": "allow-meeting-messages",
           "markdownDescription": "Enables the meeting_messages command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the meeting_permissions command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-meeting-permissions",
+          "markdownDescription": "Enables the meeting_permissions command without any pre-configured scope."
         },
         {
           "description": "Enables the meeting_remove_speaker command without any pre-configured scope.",
@@ -765,6 +783,12 @@
           "markdownDescription": "Enables the snippets_update command without any pre-configured scope."
         },
         {
+          "description": "Enables the sparkle_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-sparkle-update",
+          "markdownDescription": "Enables the sparkle_update command without any pre-configured scope."
+        },
+        {
           "description": "Enables the test_provider command without any pre-configured scope.",
           "type": "string",
           "const": "allow-test-provider",
@@ -859,6 +883,12 @@
           "type": "string",
           "const": "deny-drafts-list",
           "markdownDescription": "Denies the drafts_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the drag_main_toolbar command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-drag-main-toolbar",
+          "markdownDescription": "Denies the drag_main_toolbar command without any pre-configured scope."
         },
         {
           "description": "Denies the elevenlabs_pool_add command without any pre-configured scope.",
@@ -1143,6 +1173,12 @@
           "markdownDescription": "Denies the meeting_delete command without any pre-configured scope."
         },
         {
+          "description": "Denies the meeting_fix_permission command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-fix-permission",
+          "markdownDescription": "Denies the meeting_fix_permission command without any pre-configured scope."
+        },
+        {
           "description": "Denies the meeting_folder_create command without any pre-configured scope.",
           "type": "string",
           "const": "deny-meeting-folder-create",
@@ -1183,6 +1219,12 @@
           "type": "string",
           "const": "deny-meeting-messages",
           "markdownDescription": "Denies the meeting_messages command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the meeting_permissions command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-meeting-permissions",
+          "markdownDescription": "Denies the meeting_permissions command without any pre-configured scope."
         },
         {
           "description": "Denies the meeting_remove_speaker command without any pre-configured scope.",
@@ -1363,6 +1405,12 @@
           "type": "string",
           "const": "deny-snippets-update",
           "markdownDescription": "Denies the snippets_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sparkle_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-sparkle-update",
+          "markdownDescription": "Denies the sparkle_update command without any pre-configured scope."
         },
         {
           "description": "Denies the test_provider command without any pre-configured scope.",

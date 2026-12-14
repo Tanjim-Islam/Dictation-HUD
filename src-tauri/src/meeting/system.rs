@@ -8,6 +8,10 @@
 //!
 //! Opening never fails the meeting: with no output device the channel is silence until one
 //! appears.
+//!
+//! On Windows this is a WASAPI loopback of the default output. On macOS it is a Core Audio
+//! process tap of every app but this one (see `audio::mac_tap`); the tap needs the System Audio
+//! Recording permission, and without it macOS hands over silence instead of an error.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -30,6 +34,8 @@ const DEVICE_CHECK: Duration = Duration::from_secs(2);
 pub struct SystemOutputs {
   pub levels: Arc<LevelMeter>,
   pub frame_sinks: Vec<FrameSink>,
+  /// Set once the device hands over a sample that is not silence.
+  pub heard: Arc<AtomicBool>,
 }
 
 struct Feed {
@@ -40,6 +46,9 @@ struct Feed {
 struct Open {
   // Dropped (and the stream closed) when a new device replaces it.
   _stream: cpal::Stream,
+  // The stream reads the tap's device, so it goes first (fields drop in order).
+  #[cfg(target_os = "macos")]
+  _tap: crate::audio::mac_tap::Tap,
   id: Option<String>,
   lost: Arc<AtomicBool>,
 }
@@ -51,6 +60,8 @@ pub struct SystemCapture {
   dsp_thread: Option<JoinHandle<u64>>,
 }
 
+/// Identifies what the channel follows. A change reopens the capture.
+#[cfg(not(target_os = "macos"))]
 fn default_output_id(host: &cpal::Host) -> Option<String> {
   host
     .default_output_device()
@@ -58,6 +69,17 @@ fn default_output_id(host: &cpal::Host) -> Option<String> {
     .map(|i| i.to_string())
 }
 
+/// The tap hears every output device, but its format follows the default one: a new default
+/// output or a new sample rate reopens it so the audio is never resampled at the wrong rate.
+#[cfg(target_os = "macos")]
+fn default_output_id(host: &cpal::Host) -> Option<String> {
+  let device = host.default_output_device()?;
+  let id = device.id().ok()?;
+  let rate = device.default_output_config().map(|c| c.sample_rate()).unwrap_or(0);
+  Some(format!("{id}@{rate}"))
+}
+
+#[cfg(not(target_os = "macos"))]
 fn open_default(host: &cpal::Host) -> Result<(Open, Feed), AudioError> {
   let device = host.default_output_device().ok_or(AudioError::NoDevice)?;
   let config = device
@@ -70,6 +92,28 @@ fn open_default(host: &cpal::Host) -> Result<(Open, Feed), AudioError> {
     Open {
       _stream: stream,
       id: device.id().ok().map(|i| i.to_string()),
+      lost,
+    },
+    Feed { consumer, rate },
+  ))
+}
+
+#[cfg(target_os = "macos")]
+fn open_default(host: &cpal::Host) -> Result<(Open, Feed), AudioError> {
+  // Read before the tap opens, so a change during setup is noticed on the next check.
+  let id = default_output_id(host);
+  let (tap, device) = crate::audio::mac_tap::Tap::system(host)?;
+  let config = device
+    .default_input_config()
+    .map_err(|e| AudioError::Open(e.to_string()))?;
+  let (producer, consumer) = rtrb::RingBuffer::<f32>::new(RING);
+  let lost = Arc::new(AtomicBool::new(false));
+  let (stream, rate) = open_stream(&device, config, producer, Arc::new(AtomicU64::new(0)), lost.clone())?;
+  Ok((
+    Open {
+      _stream: stream,
+      _tap: tap,
+      id,
       lost,
     },
     Feed { consumer, rate },
@@ -173,6 +217,9 @@ fn dsp_loop(stop: Arc<AtomicBool>, feeds: mpsc::Receiver<Feed>, outputs: SystemO
     }
     if let (false, Some(rs)) = (raw.is_empty(), resample.as_mut()) {
       last_audio = Instant::now();
+      if raw.iter().any(|s| *s != 0.0) {
+        out.outputs.heard.store(true, Ordering::Relaxed);
+      }
       rs.push(&raw, &mut buf);
       out.drain(&mut buf);
     }
@@ -205,6 +252,9 @@ fn synthetic_loop(stop: Arc<AtomicBool>, samples: Arc<Vec<i16>>, outputs: System
       *s = samples.get(pos + i).map(|v| *v as f32 / 32_768.0).unwrap_or(0.0);
     }
     pos += FRAME;
+    if frame.iter().any(|s| *s != 0.0) {
+      out.outputs.heard.store(true, Ordering::Relaxed);
+    }
     out.frame(&frame);
     if let Some(wait) = Duration::from_millis(out.frames * 10).checked_sub(started.elapsed()) {
       std::thread::sleep(wait);
@@ -281,14 +331,22 @@ mod tests {
   use std::sync::Mutex;
 
   fn collector() -> (Arc<Mutex<Vec<i16>>>, SystemOutputs) {
+    let (got, outputs, _) = collector_heard();
+    (got, outputs)
+  }
+
+  fn collector_heard() -> (Arc<Mutex<Vec<i16>>>, SystemOutputs, Arc<AtomicBool>) {
     let got = Arc::new(Mutex::new(Vec::new()));
     let sink = got.clone();
+    let heard = Arc::new(AtomicBool::new(false));
     (
       got,
       SystemOutputs {
         levels: Arc::new(LevelMeter::default()),
         frame_sinks: vec![Box::new(move |f: &[i16]| sink.lock().unwrap().extend_from_slice(f))],
+        heard: heard.clone(),
       },
+      heard,
     )
   }
 
@@ -304,6 +362,27 @@ mod tests {
     assert!((35..=60).contains(&frames), "about 450 ms of frames, got {frames}");
     assert!(got[..3_200].iter().all(|s| (*s - 8_000).abs() < 4));
     assert!(got[3_200..].iter().all(|s| *s == 0), "silence after the samples");
+  }
+
+  #[test]
+  fn a_feed_of_exact_zeros_is_never_heard() {
+    // What macOS hands over when System Audio Recording is refused: samples, all zero.
+    let (_got, outputs, heard) = collector_heard();
+    let (feed_tx, feed_rx) = mpsc::channel::<Feed>();
+    let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(48_000);
+    feed_tx.send(Feed { consumer, rate: 48_000 }).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let thread = std::thread::spawn(move || dsp_loop(flag, feed_rx, outputs));
+    for _ in 0..20 {
+      for _ in 0..480 {
+        let _ = producer.push(0.0);
+      }
+      std::thread::sleep(Duration::from_millis(10));
+    }
+    stop.store(true, Ordering::SeqCst);
+    assert!(thread.join().unwrap() > 0);
+    assert!(!heard.load(Ordering::SeqCst), "zeros are not sound");
   }
 
   #[test]
@@ -328,12 +407,13 @@ mod tests {
 
   #[test]
   fn device_audio_is_resampled_and_never_padded_while_it_flows() {
-    let (got, outputs) = collector();
+    let (got, outputs, heard) = collector_heard();
     let (feed_tx, feed_rx) = mpsc::channel::<Feed>();
     let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(96_000);
     feed_tx.send(Feed { consumer, rate: 48_000 }).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
+    let began = Instant::now();
     let thread = std::thread::spawn(move || dsp_loop(flag, feed_rx, outputs));
     // 400 ms of a constant signal at 48 kHz, delivered in 10 ms bursts like a device would.
     for _ in 0..40 {
@@ -344,14 +424,18 @@ mod tests {
     }
     stop.store(true, Ordering::SeqCst);
     let frames = thread.join().unwrap();
+    let ran = due_frames(began.elapsed());
     let got = got.lock().unwrap();
-    // Sleeps run long on Windows, so the wall clock (and the tail padding) can exceed 400 ms.
+    // Stop pads to the wall clock, and sleeps run long on Windows and on CI's macOS machines
+    // (1.5 s for these 400 ms), so the bound is the time that really passed, not 400 ms.
+    assert!(frames >= 36, "at least the 400 ms that was played: {frames}");
     assert!(
-      (36..=90).contains(&frames),
-      "at least the 400 ms that was played: {frames}"
+      frames <= ran + 2,
+      "never more than the {ran} frames of time that passed: {frames}"
     );
     let loud = got.iter().filter(|s| **s > 7_000).count();
     assert!(loud >= 16 * 330, "the audio itself is kept: {loud} samples");
+    assert!(heard.load(Ordering::SeqCst), "real sound marks the channel as heard");
   }
 
   #[test]

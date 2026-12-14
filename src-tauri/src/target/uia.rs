@@ -180,7 +180,7 @@ fn last_chars(s: &str, n: usize) -> String {
 
 /// Bounded text on both sides of a real caret or selection. No ValuePattern fallback:
 /// a field value without a caret position cannot safely tell us where text will be inserted.
-pub fn cursor_context() -> Option<crate::insertion::CursorContext> {
+pub fn cursor_context(_: &super::Target) -> Option<crate::insertion::CursorContext> {
   with_uia(Duration::from_millis(300), move |uia| unsafe {
     let el = uia.GetFocusedElement().ok()?;
     if el.CurrentIsPassword().ok()?.as_bool() || secure(&el) {

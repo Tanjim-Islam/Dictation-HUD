@@ -4,6 +4,7 @@ import type { LocalLlmState, LocalModel, RefineProvider } from '@/lib/api';
 export function providerHint(p: RefineProvider): string | undefined {
   if (p.local) return p.installed ? undefined : 'Not installed';
   if (p.id === 'custom') return p.configured ? undefined : 'Set up';
+  if (p.key_source === 'pending') return undefined;
   return p.configured ? undefined : 'No key';
 }
 

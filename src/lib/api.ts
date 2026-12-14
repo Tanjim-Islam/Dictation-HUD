@@ -2,7 +2,7 @@
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
-export type KeySource = 'saved' | 'dev_env' | 'none';
+export type KeySource = 'saved' | 'dev_env' | 'none' | 'pending';
 export type CustomOperation = 'speech' | 'refinement';
 export type CustomConnection = { base_url: string; model: string };
 
@@ -374,6 +374,15 @@ export type MeetingMessage = {
   model: string | null;
   created_at: number;
 };
+/** `unknown`: macOS does not say (System Audio Recording has no public status call). */
+export type MeetingAccess = 'allowed' | 'denied' | 'not_asked' | 'unknown';
+export type MeetingPermissions = {
+  microphone: MeetingAccess;
+  system_audio: MeetingAccess;
+  microphone_path: string;
+  system_audio_path: string;
+};
+
 export type MeetingLive = {
   meeting_id: string;
   take: number;
@@ -424,6 +433,7 @@ export const api = {
   getSettings: () => invoke<Settings>('get_settings'),
   updateSettings: (patch: SettingsPatch) => invoke<Settings>('update_settings', { patch }),
   providersOverview: (refreshTranscriptionModels?: boolean) => invoke<ProvidersOverview>('providers_overview', { refreshTranscriptionModels }),
+  providerCatalog: (refreshTranscriptionModels?: boolean) => invoke<ProvidersOverview>('providers_overview', { refreshTranscriptionModels, catalogOnly: true }),
   saveCustomConnection: (operation: CustomOperation, baseUrl: string, model: string, key: string | null) =>
     invoke<Settings>('save_custom_connection', { operation, baseUrl, model, key }),
   setProviderKey: (provider: string, secret: string) =>
@@ -461,7 +471,11 @@ export const api = {
   history: {
     list: (query: HistoryQuery) => invoke<HistoryItem[]>('history_list', { query }),
     detail: (id: string) => invoke<HistoryDetail>('history_detail', { id }),
-    audio: (id: string) => invoke<ArrayBuffer>('history_audio', { id }),
+    audio: async (id: string): Promise<ArrayBuffer> => {
+      // WebKit's message fallback transports Tauri binary responses as JSON byte arrays.
+      const data = await invoke<ArrayBuffer | number[]>('history_audio', { id });
+      return Array.isArray(data) ? Uint8Array.from(data).buffer : data;
+    },
     copy: (id: string, variant: TextVariant = 'final') =>
       invoke<void>('history_copy', { id, variant }),
     retry: (id: string, options?: RetryOptions) =>
@@ -497,6 +511,10 @@ export const api = {
     list: (query: MeetingQuery = {}) => invoke<MeetingItem[]>('meetings_list', { query }),
     get: (id: string) => invoke<MeetingDetail>('meeting_get', { id }),
     live: () => invoke<MeetingLive | null>('meeting_live'),
+    /** Microphone and system-audio access. Always allowed outside macOS. */
+    permissions: () => invoke<MeetingPermissions>('meeting_permissions'),
+    /** Shows the macOS prompt, or opens System Settings when access was refused before. */
+    fixPermission: (kind: 'microphone' | 'system_audio') => invoke<void>('meeting_fix_permission', { kind }),
     start: () => invoke<string>('meeting_start'),
     resume: (id: string) => invoke<string>('meeting_resume', { id }),
     stop: () => invoke<string | null>('meeting_stop'),
@@ -576,7 +594,11 @@ export function onLlmPull(cb: (e: LlmPullEvent) => void): Promise<UnlistenFn> {
 }
 
 export function onLexiconChange(cb: () => void): Promise<UnlistenFn> {
-  if (!('__TAURI_INTERNALS__' in window)) return Promise.resolve(() => {});
+  if (!('__TAURI_INTERNALS__' in window)) {
+    const listener = () => cb();
+    window.addEventListener('lexicon:changed', listener);
+    return Promise.resolve(() => window.removeEventListener('lexicon:changed', listener));
+  }
   return listen('lexicon://changed', () => cb());
 }
 

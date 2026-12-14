@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-drag-main-toolbar"
+description = "Enables the drag_main_toolbar command without any pre-configured scope."
+commands.allow = ["drag_main_toolbar"]
+
+[[permission]]
+identifier = "deny-drag-main-toolbar"
+description = "Denies the drag_main_toolbar command without any pre-configured scope."
+commands.deny = ["drag_main_toolbar"]

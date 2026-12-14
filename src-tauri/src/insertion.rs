@@ -1,6 +1,6 @@
 //! Local cursor-boundary formatting. Surrounding text is never stored or sent to a provider.
 
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, Debug, serde::Deserialize)]
 pub struct CursorContext {
   pub before: String,
   pub after: String,

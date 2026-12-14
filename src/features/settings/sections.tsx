@@ -1,3 +1,4 @@
+import { credentialStore } from '@/lib/platform';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Check, ChevronsUpDown } from 'lucide-react';
@@ -204,7 +205,7 @@ export function SpeechSection() {
             </SelectTrigger>
             <SelectContent>
               {overview.stt.map((p) => (
-                <SelectItem key={p.id} value={p.id} hint={p.configured ? undefined : p.id === 'custom' ? 'Set up' : p.id === 'local' ? 'No model' : 'No key'}>
+                <SelectItem key={p.id} value={p.id} hint={p.configured || p.key_source === 'pending' ? undefined : p.id === 'custom' ? 'Set up' : p.id === 'local' ? 'No model' : 'No key'}>
                   {p.name}
                 </SelectItem>
               ))}
@@ -273,7 +274,7 @@ export function SpeechSection() {
                 <ElevenLabsPool />
               </Row>
             ) : (
-              <Row title={<span className="flex items-center gap-2">{provider.name} <KeySourceBadge source={provider.key_source} /></span>} description={remoteCatalog ? "Speech and AI refinement share this key in Windows Credential Manager." : "Stored in Windows Credential Manager. It never leaves the backend."}>
+              <Row title={<span className="flex items-center gap-2">{provider.name} <KeySourceBadge source={provider.key_source} /></span>} description={remoteCatalog ? `Speech and AI refinement share this key in ${credentialStore}.` : `Stored in ${credentialStore}. It never leaves the backend.`}>
                 <SecretField provider={provider.id} name={provider.name} source={provider.key_source} onChanged={reload} />
               </Row>
             )}

@@ -138,6 +138,19 @@
     gap: 0.625rem;
   }
   .setting-row-layout > * { max-width: 100%; }
+  .elevenlabs-key-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.375rem 0.5rem;
+  }
+  .elevenlabs-key-row > svg { display: none; }
+  .elevenlabs-key-row > span {
+    grid-column: 1 / -1;
+    width: auto;
+    justify-self: start;
+    text-align: start;
+  }
+  .elevenlabs-key-row > button { grid-area: 1 / 2; }
 }
 
 /* Thin, quiet scrollbars. */

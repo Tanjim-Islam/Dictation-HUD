@@ -1,4 +1,4 @@
-//! Native microphone capture (WASAPI via cpal).
+//! Native microphone capture using CPAL.
 //!
 //! Thread layout:
 //! - device callbacks: downmix to mono and push into lock-free rings. No allocation, no IO,
@@ -108,7 +108,6 @@ pub struct Capture {
 
 struct Opened {
   mic_rate: u32,
-  ref_rate: Option<u32>,
   name: String,
 }
 
@@ -179,6 +178,61 @@ pub(crate) fn open_stream(
   }?;
   stream.play().map_err(|e| AudioError::Open(e.to_string()))?;
   Ok((stream, rate))
+}
+
+/// Owns the optional reference stream separately from the microphone. Core Audio
+/// can wait for user consent during stream setup. At most one such request is active.
+fn start_echo_reference(producer: rtrb::Producer<f32>, rate_tx: std_mpsc::Sender<u32>) -> std_mpsc::Sender<()> {
+  static ACTIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+  let (lifetime, stop) = std_mpsc::channel();
+  let worker = std::thread::Builder::new()
+    .name("audio-echo-reference".into())
+    .spawn(move || {
+      let Ok(_guard) = ACTIVE.try_lock() else { return };
+      let host = cpal::default_host();
+      #[cfg(target_os = "macos")]
+      let mut output_tap = None;
+      let reference = host
+        .default_output_device()
+        .ok_or(AudioError::NoDevice)
+        .and_then(|out| {
+          #[cfg(target_os = "macos")]
+          if out.supports_input() {
+            let (tap, input) = super::mac_tap::Tap::output(&host, &out)?;
+            let config = input
+              .default_input_config()
+              .map_err(|e| AudioError::Open(e.to_string()))?;
+            output_tap = Some(tap);
+            return Ok((input, config));
+          }
+          out
+            .default_output_config()
+            .map(|config| (out, config))
+            .map_err(|e| AudioError::Open(e.to_string()))
+        })
+        .and_then(|(device, config)| {
+          open_stream(
+            &device,
+            config,
+            producer,
+            Arc::new(AtomicU64::new(0)),
+            Arc::new(AtomicBool::new(false)),
+          )
+        });
+      match reference {
+        Ok((stream, rate)) => {
+          if rate_tx.send(rate).is_ok() {
+            let _ = stop.recv();
+          }
+          drop(stream);
+        }
+        Err(error) => tracing::warn!(%error, "echo reference unavailable"),
+      }
+    });
+  if let Err(error) = worker {
+    tracing::warn!(%error, "could not start echo reference");
+  }
+  lifetime
 }
 
 /// Per-frame processing shared by the microphone and synthetic sources.
@@ -286,6 +340,7 @@ impl Capture {
     let lost = Arc::new(AtomicBool::new(false));
     let (ready_tx, ready_rx) = std_mpsc::channel::<Result<Opened, AudioError>>();
     let (stop_dev_tx, stop_dev_rx) = std_mpsc::channel::<()>();
+    let (rate_tx, rate_rx) = std_mpsc::channel();
 
     let dev_cfg = cfg.clone();
     let (ov, lo) = (overruns.clone(), lost.clone());
@@ -309,44 +364,14 @@ impl Capture {
           Ok(s) => s,
           Err(e) => return drop(ready_tx.send(Err(e))),
         };
-        // Echo reference: loopback of the default output device.
-        let mut ref_stream = None;
-        let mut ref_rate = None;
-        if dev_cfg.echo_cancellation {
-          let loopback = host
-            .default_output_device()
-            .ok_or(AudioError::NoDevice)
-            .and_then(|out| {
-              out
-                .default_output_config()
-                .map(|c| (out, c))
-                .map_err(|e| AudioError::Open(e.to_string()))
-            })
-            .and_then(|(out, c)| {
-              open_stream(
-                &out,
-                c,
-                ref_prod,
-                Arc::new(AtomicU64::new(0)),
-                Arc::new(AtomicBool::new(false)),
-              )
-            });
-          match loopback {
-            Ok((s, r)) => {
-              ref_stream = Some(s);
-              ref_rate = Some(r);
-            }
-            Err(e) => tracing::warn!(error = %e, "echo reference unavailable; echo cancellation has no speaker signal"),
-          }
-        }
-        let _ = ready_tx.send(Ok(Opened {
-          mic_rate,
-          ref_rate,
-          name,
-        }));
-        // Keep streams alive until stop.
+        let _ = ready_tx.send(Ok(Opened { mic_rate, name }));
+        // A system-audio permission sheet must never hold the microphone open
+        // or delay the first frames. Closing this sender also ends the reference.
+        let echo = dev_cfg
+          .echo_cancellation
+          .then(|| start_echo_reference(ref_prod, rate_tx));
         let _ = stop_dev_rx.recv();
-        drop(ref_stream);
+        drop(echo);
         drop(mic_stream);
       })
       .map_err(|e| AudioError::Open(e.to_string()))?;
@@ -370,7 +395,6 @@ impl Capture {
     let stats = CaptureStats {
       device_name: opened.name.clone(),
       device_rate: opened.mic_rate,
-      echo_reference: opened.ref_rate.is_some(),
       ..Default::default()
     };
     let dsp_thread = std::thread::Builder::new()
@@ -385,7 +409,7 @@ impl Capture {
         let mut mic_cons = mic_cons;
         let mut ref_cons = ref_cons;
         let mut mic_rs = Resample::new(opened.mic_rate);
-        let mut ref_rs = opened.ref_rate.map(Resample::new);
+        let mut ref_rs = None;
         let mut raw = Vec::<f32>::with_capacity(RING);
         let mut mic16 = Vec::<f32>::with_capacity(16_000);
         let mut ref16 = std::collections::VecDeque::<f32>::with_capacity(16_000);
@@ -400,6 +424,12 @@ impl Capture {
           }
           let got_mic = !raw.is_empty();
           mic_rs.push(&raw, &mut mic16);
+          if cfg.echo_cancellation && ref_rs.is_none() {
+            if let Ok(rate) = rate_rx.try_recv() {
+              ref_rs = Some(Resample::new(rate));
+              pipe.stats.echo_reference = true;
+            }
+          }
           if let Some(rs) = ref_rs.as_mut() {
             raw.clear();
             while let Ok(s) = ref_cons.pop() {
@@ -454,7 +484,6 @@ impl Capture {
       rate = opened.mic_rate,
       echo_cancellation = aec,
       noise_suppression = ns,
-      echo_reference = opened.ref_rate.is_some(),
       "microphone open"
     );
     Ok(Capture {
@@ -486,6 +515,7 @@ impl Capture {
       frames = stats.frames,
       overruns = stats.ring_overruns,
       provider_drops = stats.provider_drops,
+      echo_reference = stats.echo_reference,
       "microphone released"
     );
     stats

@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "createUpdaterArtifacts": false,
+    "macOS": {
+      "minimumSystemVersion": "14.2",
+      "entitlements": "Entitlements.plist",
+      "frameworks": [
+        "target/sparkle/Sparkle.framework"
+      ],
+      "signingIdentity": "-"
+    }
+  }
+}

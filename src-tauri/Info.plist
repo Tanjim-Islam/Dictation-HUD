@@ -2,8 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>SUFeedURL</key>
+    <string>https://github.com/Tanjim-Islam/Dictation-HUD/releases/download/v2.3.0/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>ixqa8UUXZN0q1fiNI1q1acqbVC53TlnF4tiPtD9aLjI=</string>
+    <key>SUEnableAutomaticChecks</key><false/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Dictation HUD records the computer's sound as the other side of a meeting for your notes. It also uses it for echo cancellation and to mute other apps during dictation.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Dictation HUD needs microphone access for speech-to-text.</string>
+    <string>Dictation HUD uses the microphone for dictation and to record your side of a meeting for your notes.</string>
 </dict>
 </plist>
 

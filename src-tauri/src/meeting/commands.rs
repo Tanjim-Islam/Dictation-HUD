@@ -105,6 +105,19 @@ pub async fn meeting_live(nt: State<'_, Notetaker>) -> Result<Option<LiveInfo>, 
   Ok(nt.live())
 }
 
+/// Microphone and system-audio access for meetings. Everything is allowed outside macOS.
+#[tauri::command]
+pub async fn meeting_permissions() -> Result<super::permissions::Permissions, String> {
+  Ok(super::permissions::current())
+}
+
+/// Shows the system prompt for `kind`, or System Settings when it was refused before.
+#[tauri::command]
+pub async fn meeting_fix_permission(kind: super::permissions::Kind) -> Result<(), String> {
+  super::permissions::fix(kind);
+  Ok(())
+}
+
 /// Starts a new note and opens the Notepad on it. The main window steps aside, as the Notepad
 /// is the place to be during a meeting.
 #[tauri::command]

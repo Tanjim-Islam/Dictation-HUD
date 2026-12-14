@@ -12,6 +12,7 @@ import { refreshLive, useLive } from '@/features/notetaker/live';
 import { SettingsProvider } from '@/features/settings/SettingsContext';
 import { useSettings } from '@/features/settings/settings-context';
 import { api, errorMessage, onMeetingOpen } from '@/lib/api';
+import { IS_MAC } from '@/lib/platform';
 import { useThemeSync } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
@@ -36,8 +37,10 @@ function CaptionButton({ label, onClick, danger, children }: { label: string; on
   );
 }
 
-/** Window buttons. Close only hides the Notepad: a recording keeps running and the pill takes over. */
+/** Window buttons. Close only hides the Notepad: a recording keeps running and the pill takes over.
+ * macOS draws its own traffic-light buttons in the title bar instead. */
 function WindowButtons() {
+  if (IS_MAC) return null;
   return (
     <div className="ml-1 flex items-stretch">
       <CaptionButton label="Minimize" onClick={() => inTauri && void getCurrentWindow().minimize()}>
@@ -67,7 +70,7 @@ function Empty() {
   };
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-11 shrink-0 select-none items-center" data-tauri-drag-region>
+      <div className={cn('flex h-11 shrink-0 select-none items-center', IS_MAC && 'pl-[76px]')} data-tauri-drag-region>
         <div className="h-full flex-1" data-tauri-drag-region />
         <WindowButtons />
       </div>

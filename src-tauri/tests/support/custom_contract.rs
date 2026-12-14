@@ -1,6 +1,6 @@
 use super::*;
 use dictation_hud::{
-  credentials::{MemorySecretStore, SecretStore},
+  credentials::{CredentialError, MemorySecretStore, SecretStore},
   custom::{Connection, Operation},
   providers::{custom::CustomSpeech, replay, AudioMsg, StreamCtx, SttAdapter, SttEvent},
   settings::Settings,
@@ -97,6 +97,57 @@ fn routes_credentials_and_loaded_settings_are_independent() {
   assert!(corrupt.custom_speech.endpoint(speech).is_err());
 }
 
+struct Locked;
+impl SecretStore for Locked {
+  fn get(&self, _: &str) -> Option<String> {
+    None
+  }
+  fn read(&self, _: &str) -> Result<Option<String>, CredentialError> {
+    Err(CredentialError::Store("locked".into()))
+  }
+  fn set(&self, _: &str, _: &str) -> Result<(), CredentialError> {
+    panic!("replaced unknown key")
+  }
+  fn delete(&self, _: &str) -> Result<(), CredentialError> {
+    panic!("removed unknown key")
+  }
+}
+
+#[test]
+fn denied_keychain_read_cannot_report_success_or_replace_an_unknown_key() {
+  for op in [Operation::Speech, Operation::Refinement] {
+    assert!(config("http://localhost:9001", "test").key(op, &Locked).is_err());
+  }
+  for input in ["", "replacement"] {
+    let result =
+      config("http://localhost:9001", "stt").save(Operation::Speech, Some(input), &Locked, |_| -> Result<(), String> {
+        panic!("persisted an unverified change")
+      });
+    assert!(result.unwrap_err().contains("locked"));
+  }
+}
+
+#[tokio::test]
+async fn denied_credential_access_never_sends_the_recording_anonymously() {
+  let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let cfg = config(&format!("http://{}", listener.local_addr().unwrap()), "test");
+  let adapter: Arc<dyn SttAdapter> = Arc::new(CustomSpeech {
+    config: cfg,
+    secrets: Arc::new(Locked),
+  });
+  let options = adapter.descriptor().resolve("test", "en", vec![]).unwrap();
+  assert!(replay::transcribe(
+    adapter,
+    options,
+    &[1; 1600],
+    replay::Pace::default(),
+    CancellationToken::new()
+  )
+  .await
+  .is_err());
+  assert!(timeout(Duration::from_millis(100), listener.accept()).await.is_err());
+}
+
 #[test]
 fn saving_a_connection_keeps_keys_write_only_and_rolls_back_on_failure() {
   let store = MemorySecretStore::default();
@@ -105,18 +156,18 @@ fn saving_a_connection_keeps_keys_write_only_and_rolls_back_on_failure() {
   let other = config("http://localhost:9002/v1", "stt");
   let saved = connection.clone().save(speech, Some(" fixture "), &store, Ok).unwrap();
   assert!(!serde_json::to_string(&saved).unwrap().contains("fixture"));
-  assert_eq!(saved.key(speech, &store).as_deref(), Some("fixture"));
-  assert!(saved.key(Operation::Refinement, &store).is_none());
+  assert_eq!(saved.key(speech, &store).unwrap().as_deref(), Some("fixture"));
+  assert!(saved.key(Operation::Refinement, &store).unwrap().is_none());
   other.clone().save(speech, None, &store, Ok).unwrap();
-  assert!(other.key(speech, &store).is_none());
+  assert!(other.key(speech, &store).unwrap().is_none());
   let failed = connection.clone().save(speech, Some("replacement"), &store, |_| {
     Err::<(), _>("disk full".into())
   });
   assert!(failed.is_err());
   connection.clone().save(speech, None, &store, Ok).unwrap();
-  assert_eq!(connection.key(speech, &store).as_deref(), Some("fixture"));
+  assert_eq!(connection.key(speech, &store).unwrap().as_deref(), Some("fixture"));
   connection.clone().save(speech, Some(""), &store, Ok).unwrap();
-  assert!(connection.key(speech, &store).is_none());
+  assert!(connection.key(speech, &store).unwrap().is_none());
 }
 
 #[tokio::test]

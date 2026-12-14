@@ -20,6 +20,7 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -188,6 +189,10 @@ pub trait SttAdapter: Send + Sync + 'static {
   fn descriptor(&self) -> ProviderDescriptor;
   /// Whether credentials are available. Never returns or exposes the secret.
   fn configured(&self) -> bool;
+  /// Time to drain buffered audio after capture or replay finishes.
+  fn finalize_timeout(&self, _audio_duration: Duration, default: Duration) -> Duration {
+    default
+  }
   /// Settings field for a provider whose available models come from a remote catalog.
   fn remote_model_setting(&self) -> Option<&'static str> {
     None

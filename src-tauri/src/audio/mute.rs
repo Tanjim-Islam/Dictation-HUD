@@ -357,14 +357,33 @@ mod imp {
 #[cfg(windows)]
 pub use imp::{init, mute_others, restore, restore_now};
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn init(_state_dir: Option<std::path::PathBuf>) {}
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn mute_others() {}
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn restore() {}
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn restore_now() {}
+
+#[cfg(target_os = "macos")]
+mod mac {
+  extern "C" {
+    fn dh_mute(enabled: bool, wait: bool);
+  }
+  pub fn init(_: Option<std::path::PathBuf>) {}
+  pub fn mute_others() {
+    unsafe { dh_mute(true, false) };
+  }
+  pub fn restore() {
+    unsafe { dh_mute(false, false) };
+  }
+  pub fn restore_now() {
+    unsafe { dh_mute(false, true) };
+  }
+}
+#[cfg(target_os = "macos")]
+pub use mac::{init, mute_others, restore, restore_now};
 
 #[cfg(test)]
 mod tests {

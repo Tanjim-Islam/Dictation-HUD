@@ -1,7 +1,38 @@
 fn main() {
+  #[cfg(target_os = "macos")]
+  {
+    let mut build = cc::Build::new();
+    for file in ["Target", "Sparkle", "Audio", "Pasteboard", "Notetaker", "Quit"] {
+      let path = format!("macos/{file}.m");
+      println!("cargo:rerun-if-changed={path}");
+      build.file(path);
+    }
+    // The test control socket exists only in builds with debug assertions (src/qa.rs).
+    if std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some() {
+      println!("cargo:rerun-if-changed=macos/QA.m");
+      build.file("macos/QA.m");
+      println!("cargo:rustc-link-lib=framework=WebKit");
+    }
+    build
+      .flag("-fobjc-arc")
+      .flag("-mmacosx-version-min=14.2")
+      .flag("-Ftarget/sparkle")
+      .compile("dictation_mac");
+    for framework in [
+      "AppKit",
+      "ApplicationServices",
+      "AVFoundation",
+      "CoreAudio",
+      "CoreGraphics",
+    ] {
+      println!("cargo:rustc-link-lib=framework={framework}");
+    }
+  }
   // Declaring app commands makes Tauri require a permission per command, so each window's
   // capability lists exactly what it may invoke (see capabilities/*.json).
   let commands: &[&str] = &[
+    "sparkle_update",
+    "drag_main_toolbar",
     "session_intent",
     "session_snapshot",
     "set_hotkey",
@@ -18,6 +49,8 @@ fn main() {
     "meetings_list",
     "meeting_get",
     "meeting_live",
+    "meeting_permissions",
+    "meeting_fix_permission",
     "meeting_start",
     "meeting_resume",
     "meeting_stop",

@@ -606,7 +606,11 @@ pub(crate) fn wav_spec() -> hound::WavSpec {
 
 /// Writes 16 kHz mono PCM as a standard 16-bit WAV (for "Extract audio").
 pub fn write_wav(pcm: &[i16], out: &Path) -> Result<(), RecordingError> {
-  let mut w = hound::WavWriter::create(out, wav_spec()).map_err(|e| RecordingError::Io(e.to_string()))?;
+  write_wav_to(pcm, std::io::BufWriter::new(File::create(out).map_err(io)?))
+}
+
+pub fn write_wav_to(pcm: &[i16], out: impl std::io::Write + std::io::Seek) -> Result<(), RecordingError> {
+  let mut w = hound::WavWriter::new(out, wav_spec()).map_err(|e| RecordingError::Io(e.to_string()))?;
   for s in pcm {
     w.write_sample(*s).map_err(|e| RecordingError::Io(e.to_string()))?;
   }

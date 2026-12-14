@@ -32,4 +32,4 @@ Drafts survive restarts. They can contain up to 200,000 characters. Retrying or 
 
 Settings > General > **Smart pasting** adjusts boundary spaces, common sentence starters, and duplicate punctuation using the text beside the cursor. Surrounding text stays in memory on this device and is never stored or sent to a provider by smart pasting.
 
-This works in text fields that expose a real caret through Windows UI Automation. Password fields are not read. Code editors, terminals, and fields that do not expose a usable caret keep the original text. Saved snippet boundaries retain their literal case and punctuation. Turn the setting off to always paste the stored wording exactly.
+This works in text fields that expose a real caret through macOS Accessibility or Windows UI Automation. Password fields are not read. Code editors, terminals, and fields that do not expose a usable caret keep the original text. Saved snippet boundaries retain their literal case and punctuation. Turn the setting off to always paste the stored wording exactly.

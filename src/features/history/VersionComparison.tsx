@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { IS_MAC } from '@/lib/platform';
+import { applyKeyStatus, readKeyStatus } from '@/lib/provider-catalog';
 import {
   api,
   errorMessage,
@@ -47,6 +49,18 @@ function DiffText({ parts }: { parts: DiffPart[] }) {
   );
 }
 
+function retryDefaults(overview: ProvidersOverview, original: string, saved: string, language: string): RetryOptions | undefined {
+  const provider = overview.stt.find((p) => p.id !== original && p.configured && p.models.length > 0)
+    ?? overview.stt.find((p) => p.id === saved) ?? overview.stt[0];
+  if (!provider) return undefined;
+  const model = provider.models.find((m) => m.id === provider.default_model) ?? provider.models[0];
+  return {
+    provider: provider.id,
+    model: model?.id ?? '',
+    language: model?.languages.includes(language) ? language : (model?.languages[0] ?? 'multi'),
+  };
+}
+
 export function VersionComparison({
   detail: d,
   onChanged,
@@ -68,23 +82,24 @@ export function VersionComparison({
   const [catalogLoading, setCatalogLoading] = useState(false);
   useEffect(() => {
     let alive = true;
-    Promise.all([api.providersOverview(), api.getSettings()])
-      .then(([o, s]) => {
+    Promise.all([IS_MAC ? api.providerCatalog() : api.providersOverview(), api.getSettings()])
+      .then(async ([o, s]) => {
+        const local = o.stt.find((p) => p.id === 'local' && p.configured);
+        if (local) {
+          const ready = new Set((await api.localStt.models()).filter((m) => m.state === 'installed' || m.state === 'linked').map((m) => m.id));
+          o = { ...o, stt: o.stt.map((p) => p === local ? { ...p, configured: ready.size > 0, models: p.models.filter((m) => ready.has(m.id)) } : p) };
+        }
         if (!alive) return;
+        const initial = retryDefaults(o, d.provider, s.stt_provider, d.language);
         setOverview(o);
-        const p =
-          o.stt.find((p) => p.id !== d.provider && p.configured && p.models.length > 0) ??
-          o.stt.find((p) => p.id === s.stt_provider) ??
-          o.stt[0];
-        if (p) {
-          const model = p.models.find((m) => m.id === p.default_model) ?? p.models[0];
-          setOptions({
-            provider: p.id,
-            model: model?.id ?? '',
-            language: model?.languages.includes(d.language)
-              ? d.language
-              : (model?.languages[0] ?? 'multi'),
-          });
+        if (initial) setOptions(initial);
+        if (IS_MAC) {
+          void readKeyStatus().then((keys) => {
+            if (!alive) return;
+            setOverview((current) => current && applyKeyStatus(current, keys));
+            const available = retryDefaults(applyKeyStatus(o, keys), d.provider, s.stt_provider, d.language);
+            if (available) setOptions((previous) => previous === initial ? available : previous);
+          }).catch((error) => { if (alive) setLoadError(errorMessage(error)); });
         }
       })
       .catch((e) => alive && setLoadError(errorMessage(e)));
@@ -97,12 +112,19 @@ export function VersionComparison({
     if (!remoteCatalog) return;
     let active = true;
     setCatalogLoading(true);
-    void api.providersOverview(false).then((next) => {
+    const catalog = IS_MAC ? api.providerCatalog : api.providersOverview;
+    void catalog(false).then((next) => {
       if (!active) return;
-      setOverview(next);
       setLoadError('');
       const provider = next.stt.find((p) => p.id === options.provider);
       if (!provider) return;
+      // Keep the installed-model filter on Local when refreshing another catalog.
+      setOverview((current) => {
+        if (!current) return next;
+        const updated = applyKeyStatus(next, current).stt.find((p) => p.id === provider.id);
+        return { ...current, speech_catalog_error: next.speech_catalog_error, stt: current.stt.map(p => p.id === provider.id && updated ? updated : p) };
+      });
+
       setOptions((previous) => {
         if (previous.provider !== provider.id || provider.models.some((m) => m.id === previous.model)) return previous;
         const model = provider.models.find((m) => m.id === provider.default_model);
@@ -169,7 +191,7 @@ export function VersionComparison({
                 {overview?.stt.map((p) => (
                   <SelectItem key={p.id} value={p.id} disabled={!p.configured}>
                     {p.name}
-                    {!p.configured ? ' (set up in Settings)' : ''}
+                    {!p.configured && (p.key_source === 'pending' ? ' (checking Keychain)' : ' (set up in Settings)')}
                   </SelectItem>
                 ))}
               </SelectContent>

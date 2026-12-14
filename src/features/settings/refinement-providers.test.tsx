@@ -1,9 +1,10 @@
-import { TooltipProvider } from '@/components/ui/tooltip';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { afterEach, expect, it, vi } from 'vitest';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { installMockBackend } from '@/dev/mockBackend';
 import { api, setInvokeImpl, type CustomOperation } from '@/lib/api';
+import * as platform from '@/lib/platform';
 import { SettingsProvider } from './SettingsContext';
 import { RefinementSection, SpeechSection } from './sections';
 
@@ -14,13 +15,32 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
 });
 
+it('keeps Mac speech settings usable while Keychain authorization is pending', async () => {
+  installMockBackend();
+  vi.spyOn(platform, 'IS_MAC', 'get').mockReturnValue(true);
+  const catalog = await api.providerCatalog();
+  const pending = { ...catalog, stt: catalog.stt.map(p => ({ ...p, key_source: 'pending' as const })) };
+  vi.spyOn(api, 'providerCatalog').mockResolvedValue(pending);
+  let unlock!: (value: typeof catalog) => void;
+  vi.spyOn(api, 'providersOverview').mockReturnValue(new Promise(resolve => { unlock = resolve; }));
+  render(<SettingsProvider><SpeechSection /></SettingsProvider>, { wrapper: TooltipProvider });
+  await screen.findByRole('combobox', { name: 'Speech provider' });
+  await screen.findByText('Checking Keychain…');
+  expect(screen.getByRole('combobox', { name: 'Dictation language' })).toBeTruthy();
+  unlock(catalog);
+  await waitFor(() => expect(screen.queryByText('Checking Keychain…')).toBeNull());
+});
+
 it.each(['speech', 'refinement'] as const)('saves a %s endpoint and permits a keyless test', async (operation: CustomOperation) => {
   installMockBackend();
   HTMLElement.prototype.scrollIntoView = vi.fn();
   const speech = operation === 'speech';
   const save = vi.spyOn(api, 'saveCustomConnection');
   const test = vi.spyOn(api, 'testProvider');
-  render(<TooltipProvider><SettingsProvider>{speech ? <SpeechSection /> : <RefinementSection />}</SettingsProvider></TooltipProvider>);
+  render(
+    <SettingsProvider>{speech ? <SpeechSection /> : <RefinementSection />}</SettingsProvider>,
+    { wrapper: TooltipProvider },
+  );
   const trigger = await screen.findByRole('combobox', { name: speech ? 'Speech provider' : 'AI provider' });
   fireEvent.keyDown(trigger, { key: 'ArrowDown' });
   fireEvent.keyDown(await screen.findByRole('option', { name: /^Custom/ }), { key: 'Enter' });
@@ -40,7 +60,7 @@ it.each(['speech', 'refinement'] as const)('saves a %s endpoint and permits a ke
 it('offers the supported services and saves the selected provider', async () => {
   installMockBackend();
   HTMLElement.prototype.scrollIntoView = vi.fn();
-  render(<SettingsProvider><RefinementSection /></SettingsProvider>);
+  render(<SettingsProvider><RefinementSection /></SettingsProvider>, { wrapper: TooltipProvider });
   const trigger = await screen.findByRole('combobox', { name: 'AI provider' });
   fireEvent.keyDown(trigger, { key: 'ArrowDown' });
   const options = await screen.findAllByRole('option');

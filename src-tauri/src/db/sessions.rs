@@ -186,13 +186,13 @@ impl Db {
 
   /// Stores the transcript at every stage. Called before delivery so a crash during delivery
   /// never loses the final text.
-  pub fn save_processing(&self, session_id: &str, p: &Processing<'_>) -> rusqlite::Result<()> {
+  pub fn save_processing(&self, session_id: &str, p: &Processing<'_>) -> rusqlite::Result<bool> {
     let conn = self.conn();
     let tx = conn.unchecked_transaction()?;
-    tx.execute(
+    let updated = tx.execute(
       "UPDATE sessions SET raw_text = ?2, formatted_text = ?3, final_text = ?4, refine_provider = ?5,
          refine_model = ?6, refine_status = ?7, word_count = ?8, delivery_status = 'pending'
-       WHERE id = ?1",
+       WHERE id = ?1 AND status = 'in_progress'",
       params![
         session_id,
         p.raw_text,
@@ -204,6 +204,9 @@ impl Db {
         word_count(p.final_text)
       ],
     )?;
+    if updated == 0 {
+      return Ok(false);
+    }
     let attempt = tx
       .query_row(
         "SELECT id FROM attempts WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
@@ -226,7 +229,8 @@ impl Db {
       },
       true,
     )?;
-    tx.commit()
+    tx.commit()?;
+    Ok(true)
   }
 
   pub fn set_target(&self, session_id: &str, app: &str, title: &str, process: &str) -> rusqlite::Result<()> {

@@ -149,6 +149,18 @@ pub async fn history_audio(dir: State<'_, RecordingsDir>, id: String) -> Result<
   if !dir.contains(&path) {
     return Err("The recording is no longer available.".into());
   }
+  // Older macOS WebKit versions cannot decode Ogg Opus. Keep the archive compressed on disk.
+  #[cfg(target_os = "macos")]
+  let bytes = tauri::async_runtime::spawn_blocking(move || {
+    let pcm = decode_ogg_opus(&path)?;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    crate::audio::recording::write_wav_to(&pcm, &mut cursor)?;
+    Ok::<_, crate::audio::recording::RecordingError>(cursor.into_inner())
+  })
+  .await
+  .map_err(|e| e.to_string())?
+  .map_err(|_| "The recording could not be decoded.".to_string())?;
+  #[cfg(not(target_os = "macos"))]
   let bytes = tokio::fs::read(&path)
     .await
     .map_err(|_| "The recording could not be read.".to_string())?;
@@ -227,6 +239,18 @@ async fn retranscribe(app: &AppHandle, id: &str, options: Option<RetryOptions>, 
   }
   if descriptor.model(&requested.model).is_none() {
     return Err("Choose an available speech model.".into());
+  }
+  if requested.provider == "local" {
+    let installed = crate::local_asr::catalog::get(&requested.model).and_then(|m| {
+      app
+        .state::<Services>()
+        .models(&s)
+        .resolve(m, s.local_model_paths.get(m.id).map(std::path::Path::new))
+        .dir()
+    });
+    if installed.is_none() {
+      return Err("Install or link this speech model before retrying.".into());
+    }
   }
   let options = descriptor
     .resolve(
@@ -338,6 +362,7 @@ pub async fn history_recover(app: AppHandle, busy: State<'_, Busy>, id: String) 
   };
   changed(&app);
   r?;
+  crate::drafts::changed(&app);
   item(&db, &id)
 }
 
@@ -363,6 +388,7 @@ pub async fn history_retry_refinement(
     .await
     .ok_or("There is no transcript to refine.")?;
   save_refinement_retry(&db, &id, &raw, &out)?;
+  crate::drafts::changed(&app);
   changed(&app);
   item(&db, &id)
 }
@@ -397,6 +423,7 @@ pub async fn history_choose_version(
   let _guard = busy.claim(&id)?;
   let db = app.state::<Db>();
   db.choose_version(&id, version_id)?;
+  crate::drafts::changed(&app);
   db.mark_recovered(&id).map_err(db_err)?;
   changed(&app);
   Ok(())
@@ -415,6 +442,7 @@ pub async fn history_fix(
   app
     .state::<Db>()
     .fix_and_remember(&id, &expected, &heard, &replacement)?;
+  crate::drafts::changed(&app);
   changed(&app);
   let _ = app.emit(crate::dictionary::LEXICON_EVENT, ());
   Ok(())
@@ -475,6 +503,15 @@ pub async fn history_show_export(app: AppHandle, path: String) -> Result<(), Str
   #[cfg(windows)]
   {
     let _ = std::process::Command::new("explorer").arg("/select,").arg(&p).spawn();
+  }
+  #[cfg(target_os = "macos")]
+  if !std::process::Command::new("/usr/bin/open")
+    .arg("-R")
+    .arg(&p)
+    .status()
+    .is_ok_and(|s| s.success())
+  {
+    return Err("Finder could not show the recording.".into());
   }
   Ok(())
 }
@@ -684,6 +721,29 @@ mod tests {
     assert_eq!(sweep(&db, &dir, 14, now).deleted, 0);
     assert_eq!(sweep(&db, &dir, 1, now).deleted, 1);
     let _ = std::fs::remove_dir_all(root);
+  }
+
+  #[test]
+  fn concurrent_exports_keep_six_complete_wav_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let barrier = std::sync::Barrier::new(6);
+    std::thread::scope(|scope| {
+      for sample in 1..=6 {
+        let ready = &barrier;
+        scope.spawn(move || {
+          let temp = tempfile::NamedTempFile::new_in(path).unwrap();
+          write_wav(&[sample; 1600], temp.path()).unwrap();
+          ready.wait();
+          let saved = publish_export(path, "0123456789abcdef", temp).unwrap();
+          let mut wav = hound::WavReader::open(saved).unwrap();
+          assert_eq!(wav.spec().sample_rate, 16000);
+          assert_eq!(wav.duration(), 1600);
+          assert!(wav.samples::<i16>().all(|v| v.unwrap() == sample));
+        });
+      }
+    });
+    assert_eq!(path.read_dir().unwrap().count(), 6);
   }
 
   #[test]

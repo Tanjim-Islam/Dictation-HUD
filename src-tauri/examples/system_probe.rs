@@ -1,7 +1,7 @@
 //! System audio spike: open the loopback of the default output for a few seconds and report how
 //! many 16 kHz samples arrived and how loud they were. Nothing is saved or printed but numbers.
 //! Run: cargo run --example system_probe
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -24,7 +24,15 @@ fn main() {
       }
       p.fetch_max(top, Ordering::Relaxed);
     })],
+    heard: Arc::new(AtomicBool::new(false)),
   };
+  let access = dictation_hud::meeting::permissions::current();
+  println!(
+    "microphone {:?}, system audio {:?}, other apps playing {}",
+    access.microphone,
+    access.system_audio,
+    dictation_hud::meeting::permissions::other_apps_playing()
+  );
   let started = Instant::now();
   let capture = SystemCapture::start(None, outputs).expect("system capture did not start");
   println!("opened in {:?}", started.elapsed());

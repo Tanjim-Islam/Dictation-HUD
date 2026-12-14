@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::{AudioMsg, ModelInfo, ProviderDescriptor, ProviderError, StreamCtx, SttAdapter, SttEvent};
 use crate::local_asr::catalog::{self, CATALOG};
@@ -72,10 +73,15 @@ impl SttAdapter for LocalAdapter {
     CATALOG.iter().any(|m| self.locator.model_dir(m.id).is_some())
   }
 
+  fn finalize_timeout(&self, audio_duration: Duration, default: Duration) -> Duration {
+    default.max(self.helper.finalize_timeout(audio_duration))
+  }
+
   fn spawn(&self, mut ctx: StreamCtx) {
     let helper = self.helper.clone();
     let locator = self.locator.clone();
-    tauri::async_runtime::spawn(async move {
+    let cancel = ctx.cancel.clone();
+    let stream = async move {
       // Audio buffers in the channel while the model loads, like a socket that is still opening.
       ctx.emit(SttEvent::Connected).await;
       let Some(model) = catalog::get(&ctx.options.model) else {
@@ -93,22 +99,15 @@ impl SttAdapter for LocalAdapter {
         vad,
         language: model_language(&ctx.options.language),
       };
-      let mut session = tokio::select! {
-        _ = ctx.cancel.cancelled() => return,
-        s = helper.session(&spec) => match s {
-          Ok(s) => s,
-          Err(e) => {
-            tracing::warn!(session = %ctx.session_id, model = model.id, error = %e.kind(), "local model unavailable");
-            return ctx.emit(failed(e)).await;
-          }
-        },
+      let mut session = match helper.session(&spec).await {
+        Ok(s) => s,
+        Err(e) => {
+          tracing::warn!(session = %ctx.session_id, model = model.id, error = %e.kind(), "local model unavailable");
+          return ctx.emit(failed(e)).await;
+        }
       };
       loop {
-        let msg = tokio::select! {
-          _ = ctx.cancel.cancelled() => return,
-          m = ctx.audio.recv() => m,
-        };
-        match msg {
+        match ctx.audio.recv().await {
           Some(AudioMsg::Pcm(pcm)) => match session.audio(&pcm).await {
             Ok(segments) => emit_finals(&ctx, segments).await,
             Err(e) => return ctx.emit(failed(e)).await,
@@ -124,7 +123,8 @@ impl SttAdapter for LocalAdapter {
           }
         }
       }
-    });
+    };
+    tauri::async_runtime::spawn(cancel.run_until_cancelled_owned(stream));
   }
 }
 

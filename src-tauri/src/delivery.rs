@@ -18,6 +18,8 @@ use crate::target::{self, Foreground, TabPos, Target, TargetKind, Validation};
 #[serde(rename_all = "snake_case")]
 pub enum CopyReason {
   AutoPasteOff,
+  #[cfg(target_os = "macos")]
+  AccessibilityPermission,
   NoTarget,
   TargetClosed,
   TargetChanged,
@@ -35,6 +37,8 @@ impl CopyReason {
   pub fn code(self) -> &'static str {
     match self {
       CopyReason::AutoPasteOff => "auto_paste_off",
+      #[cfg(target_os = "macos")]
+      CopyReason::AccessibilityPermission => "accessibility_permission",
       CopyReason::NoTarget => "no_target",
       CopyReason::TargetClosed => "target_closed",
       CopyReason::TargetChanged => "target_changed",
@@ -52,6 +56,10 @@ impl CopyReason {
   pub fn notice(self) -> Option<&'static str> {
     match self {
       CopyReason::AutoPasteOff => None,
+      #[cfg(target_os = "macos")]
+      CopyReason::AccessibilityPermission => {
+        Some("Copied. Allow Dictation HUD to control this Mac in Privacy & Security.")
+      }
       CopyReason::NoTarget => Some("Copied. No text field was active when you started."),
       CopyReason::TargetClosed | CopyReason::TargetChanged => Some("Copied. The original window was closed."),
       CopyReason::SwitchedApp => Some("Copied. You switched to another app."),
@@ -141,7 +149,7 @@ mod keys {
     false
   }
 
-  pub fn send_paste() -> bool {
+  pub fn send_paste(_: &super::Target) -> bool {
     let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
       r#type: INPUT_KEYBOARD,
       Anonymous: INPUT_0 {
@@ -166,12 +174,14 @@ mod keys {
   }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+use crate::target as keys;
+#[cfg(not(any(windows, target_os = "macos")))]
 mod keys {
   pub fn wait_modifiers_released(_: std::time::Duration) -> bool {
     true
   }
-  pub fn send_paste() -> bool {
+  pub fn send_paste(_: &super::Target) -> bool {
     false
   }
 }
@@ -205,6 +215,10 @@ pub fn deliver_with_options(
       Delivered::Failed
     }
   };
+  #[cfg(target_os = "macos")]
+  if auto_paste && !target::has_access() {
+    return copy(CopyReason::AccessibilityPermission);
+  }
   let validation = target.map(target::validate);
   let fg = target.map(target::foreground_relative_to);
   if let Err(reason) = decide(auto_paste, target, validation, fg) {
@@ -240,7 +254,7 @@ pub fn deliver_with_options(
     return copy(CopyReason::TabChanged);
   }
   let context = if smart && !crate::textproc::Target::from_process(&t.process).is_code() {
-    target::cursor_context()
+    target::cursor_context(t)
   } else {
     None
   };
@@ -261,7 +275,7 @@ pub fn deliver_with_options(
       crate::insertion::adapt(text, c, literal_edges)
     })
     .unwrap_or_else(|| text.into());
-  // UI Automation can be slow. Revalidate after the read, before touching the clipboard again.
+  // Reading the target accessibility tree can be slow. Revalidate after the read, before touching the clipboard again.
   if target::validate(t) != Validation::Valid || target::foreground_relative_to(t) != Foreground::Target {
     return copy(CopyReason::SwitchedApp);
   }
@@ -284,11 +298,11 @@ pub fn deliver_with_options(
     );
     return copy(CopyReason::FocusChanged);
   }
-  #[cfg(windows)]
+  #[cfg(any(windows, target_os = "macos"))]
   let Some((owner, sequence)) = crate::paste_clipboard::publish(app, &insertion) else {
     return Delivered::Failed;
   };
-  #[cfg(not(windows))]
+  #[cfg(not(any(windows, target_os = "macos")))]
   if !write_clipboard(app, &insertion) {
     return Delivered::Failed;
   }
@@ -298,14 +312,14 @@ pub fn deliver_with_options(
     Some(CopyReason::FocusChanged)
   } else if target::foreground_relative_to(t) != Foreground::Target {
     Some(CopyReason::SwitchedApp)
-  } else if !keys::send_paste() {
+  } else if !keys::send_paste(t) {
     Some(CopyReason::KeystrokeFailed)
   } else {
     None
   };
   // A copy fallback publishes a fresh generation, invalidating temporary restoration.
   let outcome = reason.map_or(Delivered::Pasted, copy);
-  #[cfg(windows)]
+  #[cfg(any(windows, target_os = "macos"))]
   crate::paste_clipboard::restore_later(owner, sequence);
   outcome
 }

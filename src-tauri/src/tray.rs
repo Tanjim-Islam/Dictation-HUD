@@ -87,6 +87,8 @@ fn apply_icons(app: &AppHandle) {
   };
   if let (Some(tray), Ok(img)) = (app.tray_by_id(TRAY_ID), Image::from_bytes(tray_png)) {
     let _ = tray.set_icon(Some(img));
+    #[cfg(target_os = "macos")]
+    let _ = tray.set_icon_as_template(true);
   }
   if let (Some(w), Ok(img)) = (app.get_webview_window("main"), Image::from_bytes(window_png)) {
     let _ = w.set_icon(img);
@@ -277,10 +279,14 @@ fn paste_last(app: &AppHandle) {
 }
 
 pub fn build(app: &tauri::App, on_quit: fn(&AppHandle)) -> tauri::Result<()> {
+  let icon = app
+    .default_window_icon()
+    .cloned()
+    .ok_or_else(|| tauri::Error::AssetNotFound("tray icon".into()))?;
   let menu = build_menu(app.handle())?;
   TrayIconBuilder::with_id(TRAY_ID)
     .tooltip("Dictation HUD")
-    .icon(app.default_window_icon().cloned().expect("app icon"))
+    .icon(icon)
     .menu(&menu)
     .show_menu_on_left_click(false)
     .on_tray_icon_event(|tray, event| match event {

@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
+use tauri::{AppHandle, Emitter, Manager};
+#[cfg(not(target_os = "macos"))]
+use tauri::{PhysicalPosition, PhysicalSize};
 
 use crate::session::Phase;
 
@@ -121,6 +123,7 @@ fn notice_active() -> bool {
 }
 
 /// Work area and scale of the monitor showing the anchor window, else the cursor's monitor.
+#[cfg(not(target_os = "macos"))]
 fn monitor(app: &AppHandle) -> Option<(Rect, f64)> {
   let anchor = *ANCHOR.lock().unwrap();
   let point = anchor
@@ -149,23 +152,72 @@ fn apply(app: &AppHandle, layout: Layout) {
     return;
   };
   let edge = Edge::parse(&crate::settings::load(app).flowbar_edge).unwrap_or_default();
-  if let Some((work, scale)) = monitor(app) {
-    let r = place(work, scale, edge, layout);
-    // Move first (a monitor with another DPI may rescale the window), then size, then
-    // re-apply the position for the final size.
-    let _ = win.set_position(PhysicalPosition { x: r.x, y: r.y });
-    let _ = win.set_size(PhysicalSize {
-      width: r.w,
-      height: r.h,
-    });
-    let _ = win.set_position(PhysicalPosition { x: r.x, y: r.y });
-  }
   SHOW_GEN.fetch_add(1, Ordering::SeqCst);
-  if !win.is_visible().unwrap_or(false) {
-    let _ = win.show();
+  #[cfg(target_os = "macos")]
+  {
+    let center = (*ANCHOR.lock().unwrap()).and_then(crate::target::window_center);
+    let (x, y) = center.unwrap_or_default();
+    let width = match layout {
+      Layout::Banner(w) => w,
+      Layout::Pill => 0.0,
+    };
+    let window = win.clone();
+    let _ = win.run_on_main_thread(move || {
+      extern "C" {
+        fn dh_place(
+          ptr: *mut std::ffi::c_void,
+          anchored: bool,
+          x: i32,
+          y: i32,
+          edge: i32,
+          width: f64,
+          long: f64,
+          short: f64,
+          gap: f64,
+        );
+      }
+      let side = match edge {
+        Edge::Top => 0,
+        Edge::Right => 1,
+        Edge::Bottom => 2,
+        Edge::Left => 3,
+      };
+      if let Ok(ptr) = window.ns_window() {
+        unsafe {
+          dh_place(
+            ptr,
+            center.is_some(),
+            x,
+            y,
+            side,
+            width,
+            PILL_LONG,
+            PILL_SHORT,
+            EDGE_GAP,
+          );
+        }
+      }
+    });
   }
-  let _ = win.set_always_on_top(true);
-  raise_topmost(&win);
+  #[cfg(not(target_os = "macos"))]
+  {
+    if let Some((work, scale)) = monitor(app) {
+      let r = place(work, scale, edge, layout);
+      // Move first (a monitor with another DPI may rescale the window), then size, then
+      // re-apply the position for the final size.
+      let _ = win.set_position(PhysicalPosition { x: r.x, y: r.y });
+      let _ = win.set_size(PhysicalSize {
+        width: r.w,
+        height: r.h,
+      });
+      let _ = win.set_position(PhysicalPosition { x: r.x, y: r.y });
+    }
+    if !win.is_visible().unwrap_or(false) {
+      let _ = win.show();
+    }
+    let _ = win.set_always_on_top(true);
+    raise_topmost(&win);
+  }
 }
 
 /// Re-asserts the top of the topmost band without activating (other topmost windows opened
@@ -192,7 +244,7 @@ fn raise_topmost(win: &tauri::WebviewWindow) {
   }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn raise_topmost(_win: &tauri::WebviewWindow) {}
 
 /// Hides after the exit animation, unless the bar is shown again meanwhile.

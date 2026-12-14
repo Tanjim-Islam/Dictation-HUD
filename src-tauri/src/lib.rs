@@ -20,13 +20,21 @@ pub mod logging;
 pub mod meeting;
 #[cfg(windows)]
 mod paste_clipboard;
+#[cfg(target_os = "macos")]
+#[path = "paste_clipboard_mac.rs"]
+mod paste_clipboard;
 pub mod prompt;
 pub mod providers;
+#[cfg(all(debug_assertions, target_os = "macos"))]
+mod qa;
 pub mod quick_paste;
+#[cfg(target_os = "macos")]
+mod quit_mac;
 pub mod refine;
 pub mod services;
 pub mod session;
 pub mod settings;
+mod sparkle;
 pub mod target;
 pub mod textproc;
 pub mod transcript;
@@ -130,6 +138,26 @@ fn show_main_window(app: &AppHandle) {
   }
 }
 
+#[tauri::command]
+fn drag_main_toolbar(window: tauri::WebviewWindow) -> Result<(), String> {
+  #[cfg(target_os = "macos")]
+  {
+    extern "C" {
+      fn dh_drag_main_toolbar(window: *mut std::ffi::c_void);
+    }
+    let main = window.clone();
+    window
+      .run_on_main_thread(move || {
+        if let Ok(ptr) = main.ns_window() {
+          unsafe { dh_drag_main_toolbar(ptr) }
+        }
+      })
+      .map_err(|e| e.to_string())
+  }
+  #[cfg(not(target_os = "macos"))]
+  window.start_dragging().map_err(|e| e.to_string())
+}
+
 /// Remembers the main window size (logical pixels) for the next start.
 fn save_window_size(app: &AppHandle) {
   let Some(w) = app.get_webview_window("main") else {
@@ -138,7 +166,7 @@ fn save_window_size(app: &AppHandle) {
   let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) else {
     return;
   };
-  if w.is_maximized().unwrap_or(false) || w.is_minimized().unwrap_or(false) {
+  if w.is_maximized().unwrap_or(false) || w.is_minimized().unwrap_or(false) || w.is_fullscreen().unwrap_or(false) {
     return;
   }
   let logical = size.to_logical::<f64>(scale);
@@ -162,6 +190,11 @@ fn restore_window_size(app: &AppHandle) {
 
 /// Stops any active session safely, then exits.
 fn graceful_exit(app: &AppHandle) {
+  close_down(app, |app| app.exit(0));
+}
+
+/// Stops dictation and a recording meeting, restores muted apps, then calls `done`.
+fn close_down(app: &AppHandle, done: fn(&AppHandle)) {
   save_window_size(app);
   let app = app.clone();
   tauri::async_runtime::spawn(async move {
@@ -177,12 +210,37 @@ fn graceful_exit(app: &AppHandle) {
     }
     audio::mute::restore_now();
     tracing::info!("exiting");
-    app.exit(0);
+    done(&app);
   });
 }
 
 pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
-  tauri::Builder::default()
+  #[cfg(target_os = "macos")]
+  let mut context = context;
+  #[cfg(target_os = "macos")]
+  if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+    // AppKit owns the title bar and its drag surface above the webview toolbar.
+    main.decorations = true;
+    main.hidden_title = true;
+    main.title_bar_style = tauri::TitleBarStyle::Transparent;
+  }
+  #[cfg(target_os = "macos")]
+  if let Some(notepad) = context
+    .config_mut()
+    .app
+    .windows
+    .iter_mut()
+    .find(|w| w.label == meeting::window::NOTEPAD)
+  {
+    // The Notepad gets the standard traffic-light buttons and a native resizable frame. Its
+    // close button only hides it (see the window events below).
+    notepad.decorations = true;
+    notepad.hidden_title = true;
+    notepad.title_bar_style = tauri::TitleBarStyle::Overlay;
+    // Centred on the 44 px header row.
+    notepad.traffic_light_position = Some(tauri::utils::config::LogicalPosition { x: 16.0, y: 22.0 });
+  }
+  let app = tauri::Builder::default()
     .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
       show_main_window(app)
     }))
@@ -204,6 +262,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
         }
       }
       tracing::info!(version = %app.package_info().version, "Dictation HUD starting");
+      #[cfg(all(debug_assertions, target_os = "macos"))]
+      qa::start(app.handle());
       let data_dir = app.path().app_local_data_dir().expect("app data dir");
       audio::mute::init(Some(data_dir.clone()));
       let db = db::Db::open(&data_dir.join("history").join("dictation.db")).map_err(|e| {
@@ -258,6 +318,13 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
         tauri::WebviewWindowBuilder::from_config(app.handle(), config)?.build()?;
       }
       restore_window_size(app.handle());
+      #[cfg(target_os = "macos")]
+      if let Some(main) = app.get_webview_window("main") {
+        extern "C" {
+          fn dh_track_toolbar_clicks(window: *mut std::ffi::c_void);
+        }
+        unsafe { dh_track_toolbar_clicks(main.ns_window()?) };
+      }
       // Launched at login: stay in the tray. Otherwise open the main window.
       if std::env::args().any(|a| a == "--hidden") {
         tracing::info!("started hidden (login launch)");
@@ -265,6 +332,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
         show_main_window(app.handle());
       }
       flowbar::hide(app.handle());
+      #[cfg(target_os = "macos")]
+      quit_mac::install(app.handle());
       if let Err(error) = tray::build(app, graceful_exit) {
         tracing::warn!(%error, "notification area unavailable; opening main window");
         show_main_window(app.handle());
@@ -300,6 +369,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       }
     })
     .invoke_handler(tauri::generate_handler![
+      sparkle::sparkle_update,
+      drag_main_toolbar,
       session_intent,
       session_snapshot,
       set_hotkey,
@@ -347,6 +418,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       meeting::commands::meetings_list,
       meeting::commands::meeting_get,
       meeting::commands::meeting_live,
+      meeting::commands::meeting_permissions,
+      meeting::commands::meeting_fix_permission,
       meeting::commands::meeting_start,
       meeting::commands::meeting_resume,
       meeting::commands::meeting_stop,
@@ -401,5 +474,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
       dictionary::snippets_update,
       dictionary::snippets_delete,
     ])
-    .run(context)
+    .build(context)?;
+  app.run(|_handle, _event| {
+    #[cfg(target_os = "macos")]
+    if matches!(_event, tauri::RunEvent::Reopen { .. }) {
+      show_main_window(_handle);
+    }
+  });
+  Ok(())
 }

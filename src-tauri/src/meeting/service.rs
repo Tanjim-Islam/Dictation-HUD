@@ -56,6 +56,9 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(15 * 60);
 const TICK: Duration = Duration::from_millis(80);
 /// How many ticks pass between two checks of whether the Notepad is still in view (about a second).
 const PILL_CHECK_TICKS: u32 = 12;
+/// How many ticks pass between two checks that the "Them" channel is not silenced by a missing
+/// permission (about four seconds).
+const SYSTEM_CHECK_TICKS: u32 = 50;
 
 pub(crate) fn db_err(e: rusqlite::Error) -> String {
   tracing::warn!(error = %e, "meeting query failed");
@@ -281,6 +284,7 @@ async fn tick(
   cancel: CancellationToken,
 ) {
   let mut last_speech = Instant::now();
+  let mut silent_system = super::permissions::SilentSystem::default();
   let (mut mic_db, mut system_db) = (-100.0f32, -100.0f32);
   let mut interval = tokio::time::interval(TICK);
   let mut ticks = 0u32;
@@ -294,6 +298,22 @@ async fn tick(
     ticks = ticks.wrapping_add(1);
     if ticks.is_multiple_of(PILL_CHECK_TICKS) {
       window::watch_pill(&app);
+    }
+    if ticks.is_multiple_of(SYSTEM_CHECK_TICKS) && cfg!(target_os = "macos") {
+      let heard = shared.system_heard.load(Ordering::Relaxed);
+      let refused = super::permissions::system_audio() == super::permissions::Access::Denied;
+      let playing = !heard && super::permissions::other_apps_playing();
+      if silent_system.check(heard, playing, refused) {
+        tracing::warn!(meeting = %id, refused, "system audio channel is silent while other apps play");
+        let message = super::permissions::system_audio_silent();
+        if let Some(info) = app.state::<Notetaker>().live.lock().unwrap().as_mut() {
+          if info.meeting_id == id {
+            info.notice = Some(message.clone());
+          }
+        }
+        notice(&app, &id, &message);
+        changed(&app, Some(&id));
+      }
     }
     if let Some(level) = shared.mic_levels.take() {
       mic_db = level.rms_db;
@@ -424,6 +444,9 @@ pub async fn start(app: &AppHandle, resume: Option<String>) -> Result<String, St
   let mut active = nt.active.lock().await;
   if active.is_some() {
     return Err("The Notetaker is already recording.".into());
+  }
+  if test_audio("DICTATION_TEST_AUDIO").is_none() {
+    super::permissions::ensure_microphone().await?;
   }
   let db = app.state::<Db>();
   let s = settings::load(app);

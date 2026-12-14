@@ -67,8 +67,8 @@ impl Connection {
     Ok(format!("custom.{:x}", Sha256::digest(url.as_str())))
   }
 
-  pub fn key(&self, op: Operation, secrets: &dyn SecretStore) -> Option<String> {
-    self.secret_name(op).ok().and_then(|name| secrets.get(&name))
+  pub fn key(&self, op: Operation, secrets: &dyn SecretStore) -> Result<Option<String>, String> {
+    secrets.read(&self.secret_name(op)?).map_err(|e| e.to_string())
   }
 
   /// Save the write-only key with its connection. If persistence fails, restore the previous key.
@@ -81,8 +81,11 @@ impl Connection {
     persist: impl FnOnce(Self) -> Result<T, String>,
   ) -> Result<T, String> {
     let name = self.secret_name(op)?;
+    // Serialize the credential update and rollback with other custom connection saves.
+    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(input) = key else { return persist(self) };
-    let previous = secrets.get(&name);
+    let previous = secrets.read_for_edit(&name).map_err(|e| e.to_string())?;
     let input = input.trim();
     let next = (!input.is_empty()).then_some(input);
     if next == previous.as_deref() {

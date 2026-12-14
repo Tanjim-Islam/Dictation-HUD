@@ -45,6 +45,7 @@ function ThemeSync() {
 export function App() {
   const [page, setPage] = useState('history');
   const [sidebar, setSidebar] = useState(true);
+  const toggleSidebar = () => setSidebar((open) => !open);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [section, setSection] = useState<SettingsSectionId>('general');
   const [noteRequest, setNoteRequest] = useState<NoteRequest | null>(null);
@@ -92,7 +93,7 @@ export function App() {
           <DraftEditorProvider>
             <ThemeSync />
             <div className="flex h-full flex-col bg-frame">
-              <TitleBar onToggleSidebar={() => setSidebar((v) => !v)} />
+              <TitleBar sidebarOpen={sidebar} onToggleSidebar={toggleSidebar} />
               <div className="flex min-h-0 flex-1">
                 <AnimatePresence initial={false}>
                   {sidebar && (

@@ -1,22 +1,34 @@
-// Builds dictation-asr (local speech helper) and places it where Tauri expects it:
-// src-tauri/binaries/dictation-asr-<target-triple>.exe (`externalBin`) plus the runtime DLLs
-// listed under `bundle.resources`. Usage: node scripts/build-asr-helper.mjs [debug|release]
+// Tauri uses the target triple as a suffix when staging a sidecar.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync } from 'node:fs';
+import { resolve, join } from 'node:path';
 
 const profile = process.argv[2] === 'release' ? 'release' : 'debug';
-const triple = execFileSync('rustc', ['-vV'], { encoding: 'utf8' }).match(/^host: (\S+)$/m)[1];
-const args = ['build', '-p', 'asr-helper', '-j', '4', '--manifest-path', 'src-tauri/Cargo.toml'];
-if (profile === 'release') args.push('--release');
-execFileSync('cargo', args, { stdio: 'inherit' });
-
-const out = `src-tauri/target/${profile}`;
-mkdirSync('src-tauri/binaries', { recursive: true });
-const ext = process.platform === 'win32' ? '.exe' : '';
-copyFileSync(`${out}/dictation-asr${ext}`, `src-tauri/binaries/dictation-asr-${triple}${ext}`);
-if (process.platform === 'win32') {
-  for (const dll of ['onnxruntime.dll', 'onnxruntime_providers_shared.dll', 'sherpa-onnx-c-api.dll', 'sherpa-onnx-cxx-api.dll']) {
-    copyFileSync(`${out}/${dll}`, `src-tauri/binaries/${dll}`);
+const host = execFileSync('rustc', ['-vV'], { encoding: 'utf8' }).match(/^host: (\S+)$/m)[1];
+const destination = 'src-tauri/binaries';
+const target = process.env.DICTATION_ASR_TARGET || process.env.TAURI_ENV_TARGET_TRIPLE || host;
+const universal = target === 'universal-apple-darwin';
+const windows = target.includes('windows');
+const filename = 'dictation-asr' + (windows ? '.exe' : '');
+const output = resolve(process.env.CARGO_TARGET_DIR || 'src-tauri/target');
+if (process.platform === 'darwin') execFileSync('sh', ['scripts/prepare-sparkle.sh'], { stdio: 'inherit' });
+mkdirSync(destination, { recursive: true });
+const slices = [];
+for (const triple of universal ? ['aarch64-apple-darwin', 'x86_64-apple-darwin'] : [target]) {
+  const args = ['build', '--locked', '-p', 'asr-helper', '-j', '4', '--manifest-path', 'src-tauri/Cargo.toml'];
+  const explicit = universal || triple !== host;
+  if (explicit) args.push('--target', triple);
+  if (profile === 'release') args.push('--release');
+  execFileSync('cargo', args, { stdio: 'inherit' });
+  const dir = join(output, explicit ? triple : '', profile);
+  slices.push(join(dir, filename));
+  if (universal) copyFileSync(join(dir, filename), join(destination, `dictation-asr-${triple}`));
+  if (windows) {
+    for (const dll of ['onnxruntime.dll', 'onnxruntime_providers_shared.dll', 'sherpa-onnx-c-api.dll', 'sherpa-onnx-cxx-api.dll']) {
+      copyFileSync(join(dir, dll), join(destination, dll));
+    }
   }
 }
-console.log(`dictation-asr (${profile}) ready for ${triple}`);
+const staged = join(destination, 'dictation-asr-' + target + (windows ? '.exe' : ''));
+if (universal) execFileSync('lipo', ['-create', ...slices, '-output', staged]);
+else copyFileSync(slices[0], staged);

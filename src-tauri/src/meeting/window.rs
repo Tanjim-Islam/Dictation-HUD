@@ -4,7 +4,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+#[cfg(not(target_os = "macos"))]
+use tauri::{PhysicalPosition, PhysicalSize};
 
 use crate::flowbar::{Edge, Rect};
 
@@ -36,6 +38,15 @@ fn ensure(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
   let config = app.config().app.windows.iter().find(|w| w.label == label)?;
   match tauri::WebviewWindowBuilder::from_config(app, config).and_then(|b| b.build()) {
     Ok(win) => {
+      #[cfg(target_os = "macos")]
+      super::window_mac::style(
+        &win,
+        if label == PILL {
+          super::window_mac::Kind::Pill
+        } else {
+          super::window_mac::Kind::Notepad
+        },
+      );
       protect(app);
       Some(win)
     }
@@ -89,6 +100,7 @@ pub fn pill_place(work: Rect, scale: f64, beside_flowbar: bool) -> Rect {
 
 /// Work area and scale of the screen the user is on: the main window's when it is showing, else
 /// the one under the cursor.
+#[cfg(not(target_os = "macos"))]
 fn monitor(app: &AppHandle) -> Option<(Rect, f64)> {
   let main = app
     .get_webview_window("main")
@@ -112,6 +124,23 @@ fn monitor(app: &AppHandle) -> Option<(Rect, f64)> {
   ))
 }
 
+/// Lays a window out on the screen the user is on with `layout` (given that screen's work area
+/// and scale) and puts it there.
+fn put(app: &AppHandle, win: &tauri::WebviewWindow, layout: impl Fn(Rect, f64) -> Rect) {
+  #[cfg(target_os = "macos")]
+  {
+    // AppKit points with the menu bar, notch, Dock and Stage Manager strip left out.
+    if let Some(visible) = super::window_mac::visible(app) {
+      super::window_mac::set_frame(win, visible.place(layout(visible.as_rect(), 1.0)));
+    }
+  }
+  #[cfg(not(target_os = "macos"))]
+  if let Some((work, scale)) = monitor(app) {
+    place(win, layout(work, scale));
+  }
+}
+
+#[cfg(not(target_os = "macos"))]
 fn place(win: &tauri::WebviewWindow, r: Rect) {
   // Move first (a screen with another scale may resize the window), then size, then move again.
   let _ = win.set_position(PhysicalPosition { x: r.x, y: r.y });
@@ -158,7 +187,12 @@ fn covered(win: &tauri::WebviewWindow) -> bool {
   hidden >= 2
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn covered(win: &tauri::WebviewWindow) -> bool {
+  super::window_mac::covered(win)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn covered(_win: &tauri::WebviewWindow) -> bool {
   false
 }
@@ -205,15 +239,20 @@ fn apply_pill(app: &AppHandle, replace: bool) {
   let showing = pill.is_visible().unwrap_or(false);
   if recording && !notepad_seen {
     if replace || !showing {
-      if let Some((work, scale)) = monitor(app) {
-        let beside = Edge::parse(&crate::settings::load(app).flowbar_edge) == Some(Edge::Right);
-        place(&pill, pill_place(work, scale, beside));
+      let beside = Edge::parse(&crate::settings::load(app).flowbar_edge) == Some(Edge::Right);
+      put(app, &pill, |work, scale| pill_place(work, scale, beside));
+    }
+    // On macOS the pill is shown without making the app active (the keyboard stays in the
+    // meeting) and keeps the level its style gave it.
+    #[cfg(target_os = "macos")]
+    super::window_mac::order_front(&pill);
+    #[cfg(not(target_os = "macos"))]
+    {
+      if !showing {
+        let _ = pill.show();
       }
+      let _ = pill.set_always_on_top(true);
     }
-    if !showing {
-      let _ = pill.show();
-    }
-    let _ = pill.set_always_on_top(true);
   } else if showing {
     let _ = pill.hide();
   }
@@ -249,15 +288,20 @@ pub fn show_notepad(app: &AppHandle, meeting: Option<&str>, redock: bool, focus:
     if win.is_maximized().unwrap_or(false) {
       let _ = win.unmaximize();
     }
-    if let Some((work, scale)) = monitor(app) {
-      place(&win, dock(work, scale));
-    }
+    put(app, &win, dock);
   }
   if let Some(id) = meeting {
     // Events reach every window, so the payload names the one that should act on it.
     let _ = app.emit(OPEN_EVENT, serde_json::json!({ "id": id, "window": NOTEPAD }));
   }
   let _ = win.unminimize();
+  #[cfg(target_os = "macos")]
+  if !take_focus {
+    // Above the meeting app without taking the keyboard from it.
+    super::window_mac::order_front(&win);
+    sync_pill(app);
+    return;
+  }
   let _ = win.show();
   if take_focus {
     let _ = win.set_focus();

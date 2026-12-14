@@ -1,5 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { Theme } from './api';
+import { IS_MAC } from './platform';
 
 export type Resolved = 'light' | 'dark';
 
@@ -15,6 +17,10 @@ export function applyTheme(resolved: Resolved) {
   const root = document.documentElement;
   root.classList.toggle('dark', resolved === 'dark');
   root.style.colorScheme = resolved;
+  if (IS_MAC && '__TAURI_INTERNALS__' in window) {
+    const [r, g, b] = getComputedStyle(root).getPropertyValue('--frame').trim().split(/\s+/).map(Number);
+    void getCurrentWindow().setBackgroundColor([r, g, b]);
+  }
   try {
     localStorage.setItem(CACHE, resolved);
   } catch {
@@ -49,6 +55,9 @@ export function useThemeSync(pref: Theme | undefined) {
   const first = useRef(true);
   useEffect(() => {
     if (!pref) return;
+    if (IS_MAC && '__TAURI_INTERNALS__' in window) {
+      void getCurrentWindow().setTheme(pref === 'system' ? null : pref);
+    }
     // The first value only confirms the cached theme; later changes crossfade.
     (first.current ? applyTheme : switchTheme)(resolveTheme(pref));
     first.current = false;
