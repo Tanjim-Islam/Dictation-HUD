@@ -29,6 +29,18 @@
   --success-soft: 209 250 229;
   --warning: 142 86 6;
   --warning-soft: 254 243 199;
+  /* Notetaker: the recording green (and a darker one that passes as text), the "You" voice,
+     and hues for named speakers. */
+  --live: 16 185 129;
+  --live-ink: 4 120 87;
+  --you: 124 58 237;
+  --you-soft: 238 233 254;
+  --sp-0: 13 116 110;
+  --sp-1: 161 98 7;
+  --sp-2: 29 78 216;
+  --sp-3: 190 24 93;
+  --sp-4: 21 128 61;
+  --sp-5: 194 65 12;
   --shadow-menu: 0 8px 24px -6px rgb(26 26 26 / 0.14), 0 2px 6px -2px rgb(26 26 26 / 0.08);
   --shadow-dialog: 0 24px 64px -12px rgb(26 26 26 / 0.28), 0 4px 16px -4px rgb(26 26 26 / 0.1);
   color-scheme: light;
@@ -57,6 +69,16 @@
   --success-soft: 18 54 42;
   --warning: 240 182 72;
   --warning-soft: 62 46 14;
+  --live: 16 185 129;
+  --live-ink: 52 211 153;
+  --you: 196 167 255;
+  --you-soft: 52 40 84;
+  --sp-0: 94 204 190;
+  --sp-1: 240 182 72;
+  --sp-2: 125 170 255;
+  --sp-3: 249 130 172;
+  --sp-4: 110 210 140;
+  --sp-5: 250 150 95;
   --shadow-menu: 0 4px 8px -2px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
   --shadow-dialog: 0 24px 64px -12px rgb(0 0 0 / 0.6), 0 4px 16px -4px rgb(0 0 0 / 0.4);
   color-scheme: dark;
@@ -86,6 +108,9 @@
   }
   body[data-window='main'] {
     @apply bg-frame;
+  }
+  body[data-window='notepad'] {
+    @apply bg-panel;
   }
   :focus-visible {
     @apply outline-none ring-2 ring-ink/70 ring-offset-1 ring-offset-panel;

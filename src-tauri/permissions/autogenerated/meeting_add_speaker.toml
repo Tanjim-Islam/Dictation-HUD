@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-meeting-add-speaker"
+description = "Enables the meeting_add_speaker command without any pre-configured scope."
+commands.allow = ["meeting_add_speaker"]
+
+[[permission]]
+identifier = "deny-meeting-add-speaker"
+description = "Denies the meeting_add_speaker command without any pre-configured scope."
+commands.deny = ["meeting_add_speaker"]

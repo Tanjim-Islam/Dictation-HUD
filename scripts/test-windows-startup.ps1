@@ -1,11 +1,12 @@
 # Smoke-test the shipped frontend and native database together on a fresh Windows CI runner.
+param([string]$Executable = "$PSScriptRoot/../src-tauri/target/release/dictation-hud.exe")
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or (Get-Process dictation-hud -ErrorAction SilentlyContinue)) {
   throw 'Run on an isolated Windows Actions runner with no running Dictation HUD instance.'
 }
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-$exe = Resolve-Path "$PSScriptRoot/../src-tauri/target/release/dictation-hud.exe"
+$exe = Resolve-Path -LiteralPath $Executable
 $app = Start-Process -FilePath $exe -PassThru
 try {
   $ui = [Windows.Automation.AutomationElement]

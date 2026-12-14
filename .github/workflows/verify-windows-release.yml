@@ -1,0 +1,53 @@
+name: Verify published Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published Windows release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Download and install the published MSI
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a version tag' }
+          $folder = Join-Path $env:RUNNER_TEMP 'hud-installer'
+          gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --pattern '*.msi' --dir $folder
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $assets = @(Get-ChildItem -LiteralPath $folder -Filter '*.msi')
+          if ($assets.Count -ne 1) { throw 'Expected one Windows installer' }
+          $install = Start-Process msiexec.exe -ArgumentList @('/i', ('"' + $assets[0].FullName + '"'), '/qn', '/norestart') -Wait -PassThru
+          if ($install.ExitCode -notin @(0, 3010)) { throw "MSI returned $($install.ExitCode)" }
+          $exe = Join-Path $env:ProgramFiles 'Dictation HUD/dictation-hud.exe'
+          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $env:RELEASE_TAG.Substring(1)) { throw 'Installed version differs from the tag' }
+      - name: Verify the installed first launch through Windows UI Automation
+        shell: pwsh
+        run: ./scripts/test-windows-startup.ps1 -Executable (Join-Path $env:ProgramFiles 'Dictation HUD/dictation-hud.exe')
+      - name: Exercise the installed app
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check uiautomation==2.0.29 Pillow==13.0.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/test-installed-release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installed-drafts-${{ inputs.tag }}
+          path: ${{ runner.temp }}/installed-drafts.png

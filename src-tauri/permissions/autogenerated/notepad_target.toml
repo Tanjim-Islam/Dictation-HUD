@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notepad-target"
+description = "Enables the notepad_target command without any pre-configured scope."
+commands.allow = ["notepad_target"]
+
+[[permission]]
+identifier = "deny-notepad-target"
+description = "Denies the notepad_target command without any pre-configured scope."
+commands.deny = ["notepad_target"]

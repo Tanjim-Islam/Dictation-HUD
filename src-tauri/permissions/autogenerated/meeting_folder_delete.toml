@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-meeting-folder-delete"
+description = "Enables the meeting_folder_delete command without any pre-configured scope."
+commands.allow = ["meeting_folder_delete"]
+
+[[permission]]
+identifier = "deny-meeting-folder-delete"
+description = "Denies the meeting_folder_delete command without any pre-configured scope."
+commands.deny = ["meeting_folder_delete"]

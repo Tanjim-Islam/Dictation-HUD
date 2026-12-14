@@ -27,6 +27,10 @@ module.exports = {
         'success-soft': token('success-soft'),
         warning: token('warning'),
         'warning-soft': token('warning-soft'),
+        live: token('live'),
+        'live-ink': token('live-ink'),
+        you: token('you'),
+        'you-soft': token('you-soft'),
       },
       fontFamily: {
         sans: ['"Figtree Variable"', 'Figtree', '"Segoe UI Variable Text"', '"Segoe UI"', 'system-ui', 'sans-serif'],

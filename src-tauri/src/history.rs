@@ -81,7 +81,7 @@ fn item(db: &Db, id: &str) -> Result<HistoryItem, String> {
     .ok_or_else(|| "This transcript no longer exists.".into())
 }
 
-fn provider_message(e: &ProviderError) -> String {
+pub(crate) fn provider_message(e: &ProviderError) -> String {
   match e {
     ProviderError::MissingKey => "Add an API key for the speech provider in Settings.".into(),
     ProviderError::Auth => "The speech provider rejected the API key.".into(),
