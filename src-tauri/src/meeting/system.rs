@@ -413,6 +413,7 @@ mod tests {
     feed_tx.send(Feed { consumer, rate: 48_000 }).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
+    let began = Instant::now();
     let thread = std::thread::spawn(move || dsp_loop(flag, feed_rx, outputs));
     // 400 ms of a constant signal at 48 kHz, delivered in 10 ms bursts like a device would.
     for _ in 0..40 {
@@ -423,11 +424,14 @@ mod tests {
     }
     stop.store(true, Ordering::SeqCst);
     let frames = thread.join().unwrap();
+    let ran = due_frames(began.elapsed());
     let got = got.lock().unwrap();
-    // Sleeps run long on Windows, so the wall clock (and the tail padding) can exceed 400 ms.
+    // Stop pads to the wall clock, and sleeps run long on Windows and on CI's macOS machines
+    // (1.5 s for these 400 ms), so the bound is the time that really passed, not 400 ms.
+    assert!(frames >= 36, "at least the 400 ms that was played: {frames}");
     assert!(
-      (36..=90).contains(&frames),
-      "at least the 400 ms that was played: {frames}"
+      frames <= ran + 2,
+      "never more than the {ran} frames of time that passed: {frames}"
     );
     let loud = got.iter().filter(|s| **s > 7_000).count();
     assert!(loud >= 16 * 330, "the audio itself is kept: {loud} samples");
