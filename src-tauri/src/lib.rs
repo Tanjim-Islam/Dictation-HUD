@@ -25,7 +25,11 @@ mod paste_clipboard;
 mod paste_clipboard;
 pub mod prompt;
 pub mod providers;
+#[cfg(all(debug_assertions, target_os = "macos"))]
+mod qa;
 pub mod quick_paste;
+#[cfg(target_os = "macos")]
+mod quit_mac;
 pub mod refine;
 pub mod services;
 pub mod session;
@@ -186,6 +190,11 @@ fn restore_window_size(app: &AppHandle) {
 
 /// Stops any active session safely, then exits.
 fn graceful_exit(app: &AppHandle) {
+  close_down(app, |app| app.exit(0));
+}
+
+/// Stops dictation and a recording meeting, restores muted apps, then calls `done`.
+fn close_down(app: &AppHandle, done: fn(&AppHandle)) {
   save_window_size(app);
   let app = app.clone();
   tauri::async_runtime::spawn(async move {
@@ -201,7 +210,7 @@ fn graceful_exit(app: &AppHandle) {
     }
     audio::mute::restore_now();
     tracing::info!("exiting");
-    app.exit(0);
+    done(&app);
   });
 }
 
@@ -253,6 +262,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
         }
       }
       tracing::info!(version = %app.package_info().version, "Dictation HUD starting");
+      #[cfg(all(debug_assertions, target_os = "macos"))]
+      qa::start(app.handle());
       let data_dir = app.path().app_local_data_dir().expect("app data dir");
       audio::mute::init(Some(data_dir.clone()));
       let db = db::Db::open(&data_dir.join("history").join("dictation.db")).map_err(|e| {
@@ -321,6 +332,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
         show_main_window(app.handle());
       }
       flowbar::hide(app.handle());
+      #[cfg(target_os = "macos")]
+      quit_mac::install(app.handle());
       if let Err(error) = tray::build(app, graceful_exit) {
         tracing::warn!(%error, "notification area unavailable; opening main window");
         show_main_window(app.handle());

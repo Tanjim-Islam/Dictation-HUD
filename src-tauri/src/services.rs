@@ -100,7 +100,10 @@ pub fn dev_env(var: &str) -> Option<String> {
   if !cfg!(debug_assertions) {
     return None;
   }
-  let _ = dotenvy::dotenv();
+  // A launch from Finder or `open` starts outside the project, so fall back to its own .env.
+  if dotenvy::dotenv().is_err() {
+    let _ = dotenvy::from_path(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.env"));
+  }
   std::env::var(var)
     .ok()
     .map(|s| s.trim().to_string())

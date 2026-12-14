@@ -331,15 +331,22 @@ mod tests {
   use std::sync::Mutex;
 
   fn collector() -> (Arc<Mutex<Vec<i16>>>, SystemOutputs) {
+    let (got, outputs, _) = collector_heard();
+    (got, outputs)
+  }
+
+  fn collector_heard() -> (Arc<Mutex<Vec<i16>>>, SystemOutputs, Arc<AtomicBool>) {
     let got = Arc::new(Mutex::new(Vec::new()));
     let sink = got.clone();
+    let heard = Arc::new(AtomicBool::new(false));
     (
       got,
       SystemOutputs {
         levels: Arc::new(LevelMeter::default()),
         frame_sinks: vec![Box::new(move |f: &[i16]| sink.lock().unwrap().extend_from_slice(f))],
-        heard: Arc::new(AtomicBool::new(false)),
+        heard: heard.clone(),
       },
+      heard,
     )
   }
 
@@ -355,6 +362,27 @@ mod tests {
     assert!((35..=60).contains(&frames), "about 450 ms of frames, got {frames}");
     assert!(got[..3_200].iter().all(|s| (*s - 8_000).abs() < 4));
     assert!(got[3_200..].iter().all(|s| *s == 0), "silence after the samples");
+  }
+
+  #[test]
+  fn a_feed_of_exact_zeros_is_never_heard() {
+    // What macOS hands over when System Audio Recording is refused: samples, all zero.
+    let (_got, outputs, heard) = collector_heard();
+    let (feed_tx, feed_rx) = mpsc::channel::<Feed>();
+    let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(48_000);
+    feed_tx.send(Feed { consumer, rate: 48_000 }).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let thread = std::thread::spawn(move || dsp_loop(flag, feed_rx, outputs));
+    for _ in 0..20 {
+      for _ in 0..480 {
+        let _ = producer.push(0.0);
+      }
+      std::thread::sleep(Duration::from_millis(10));
+    }
+    stop.store(true, Ordering::SeqCst);
+    assert!(thread.join().unwrap() > 0);
+    assert!(!heard.load(Ordering::SeqCst), "zeros are not sound");
   }
 
   #[test]
@@ -379,7 +407,7 @@ mod tests {
 
   #[test]
   fn device_audio_is_resampled_and_never_padded_while_it_flows() {
-    let (got, outputs) = collector();
+    let (got, outputs, heard) = collector_heard();
     let (feed_tx, feed_rx) = mpsc::channel::<Feed>();
     let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(96_000);
     feed_tx.send(Feed { consumer, rate: 48_000 }).unwrap();
@@ -403,6 +431,7 @@ mod tests {
     );
     let loud = got.iter().filter(|s| **s > 7_000).count();
     assert!(loud >= 16 * 330, "the audio itself is kept: {loud} samples");
+    assert!(heard.load(Ordering::SeqCst), "real sound marks the channel as heard");
   }
 
   #[test]

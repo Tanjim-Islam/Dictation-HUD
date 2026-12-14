@@ -8,9 +8,9 @@
     <string>ixqa8UUXZN0q1fiNI1q1acqbVC53TlnF4tiPtD9aLjI=</string>
     <key>SUEnableAutomaticChecks</key><false/>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Dictation HUD uses system audio for echo cancellation and to mute other apps during dictation.</string>
+    <string>Dictation HUD records the computer's sound as the other side of a meeting for your notes. It also uses it for echo cancellation and to mute other apps during dictation.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Dictation HUD needs microphone access for speech-to-text.</string>
+    <string>Dictation HUD uses the microphone for dictation and to record your side of a meeting for your notes.</string>
 </dict>
 </plist>
 

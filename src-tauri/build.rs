@@ -2,10 +2,16 @@ fn main() {
   #[cfg(target_os = "macos")]
   {
     let mut build = cc::Build::new();
-    for file in ["Target", "Sparkle", "Audio", "Pasteboard", "Notetaker"] {
+    for file in ["Target", "Sparkle", "Audio", "Pasteboard", "Notetaker", "Quit"] {
       let path = format!("macos/{file}.m");
       println!("cargo:rerun-if-changed={path}");
       build.file(path);
+    }
+    // The test control socket exists only in builds with debug assertions (src/qa.rs).
+    if std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some() {
+      println!("cargo:rerun-if-changed=macos/QA.m");
+      build.file("macos/QA.m");
+      println!("cargo:rustc-link-lib=framework=WebKit");
     }
     build
       .flag("-fobjc-arc")
